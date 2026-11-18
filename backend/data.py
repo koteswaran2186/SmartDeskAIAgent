@@ -1,0 +1,220 @@
+"""Robust JSON ingestion for the employee-support Chroma knowledge base.
+
+The existing collection is reused. Documents are upserted with stable IDs, so
+running this module again refreshes records without deleting the collection.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
+
+from backend.config import embeddings, logger
+
+BASE_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = BASE_DIR.parent
+DATASET_DIR = Path(os.getenv("DATASET_DIR", PROJECT_DIR / "dataset")).expanduser()
+CHROMA_DIR = Path(os.getenv("CHROMA_DIR", BASE_DIR / "chroma_db")).expanduser()
+COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "enterprise_knowledge_base")
+
+# Alternative names are supported because uploaded files sometimes have
+# duplicate suffixes such as (1) or (2).
+DATASET_CANDIDATES = {
+    "hr": ["hr-policies.json", "hr-policies-qa-dataset-formatted.json"],
+    "it": ["ITSupportDataset.json", "ITSupportDataset(1).json", "ITSupportDataset(2).json"],
+    "onboarding": ["onboarding.json"],
+    "payroll": ["payroll_Comp.json"],
+}
+
+vector_db = Chroma(
+    collection_name=COLLECTION_NAME,
+    embedding_function=embeddings,
+    persist_directory=str(CHROMA_DIR),
+)
+
+
+def _safe_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value).strip()
+
+
+def _resolve_dataset_files() -> list[Path]:
+    resolved: list[Path] = []
+    for logical_name, candidates in DATASET_CANDIDATES.items():
+        selected = next(
+            (DATASET_DIR / name for name in candidates if (DATASET_DIR / name).exists()),
+            None,
+        )
+        if selected:
+            resolved.append(selected)
+            logger.info("Dataset selected (%s): %s", logical_name, selected)
+        else:
+            logger.warning(
+                "Dataset not found (%s). Looked for: %s in %s",
+                logical_name, ", ".join(candidates), DATASET_DIR,
+            )
+    return resolved
+
+
+def load_json(file_path: Path) -> Any:
+    raw = file_path.read_text(encoding="utf-8-sig")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        # Some supplied files contain trailing commas before } or ].
+        cleaned = re.sub(r",\s*([}\]])", r"\1", raw)
+        return json.loads(cleaned)
+
+
+def _record_document(
+    *,
+    source_name: str,
+    record_id: Any,
+    question: str,
+    answer: str,
+    category: Any = "General",
+    record_type: str = "question_answer",
+    extra: dict[str, Any] | None = None,
+) -> Document | None:
+    question, answer = _safe_text(question), _safe_text(answer)
+    if not question and not answer:
+        return None
+
+    category_text = _safe_text(category) or "General"
+    page_content = (
+        f"Source: {source_name}\n"
+        f"Category: {category_text}\n"
+        f"Question: {question}\n"
+        f"Answer: {answer}"
+    )
+    metadata: dict[str, Any] = {
+        "source": source_name,
+        "record_id": _safe_text(record_id) or "unknown",
+        "category": category_text,
+        "record_type": record_type,
+    }
+    for key, value in (extra or {}).items():
+        if value is not None:
+            metadata[key] = _safe_text(value)
+    return Document(page_content=page_content, metadata=metadata)
+
+
+def create_documents(data: Any, source_name: str) -> tuple[list[Document], list[str]]:
+    documents: list[Document] = []
+    ids: list[str] = []
+
+    def add(doc: Document | None, record_id: Any) -> None:
+        if doc is None:
+            return
+        stable_id = f"{source_name}:{_safe_text(record_id) or len(ids)}"
+        documents.append(doc)
+        ids.append(stable_id)
+
+    if isinstance(data, list):
+        for index, item in enumerate(data):
+            if not isinstance(item, dict):
+                continue
+
+            # HR policy Q&A records (capitalized keys).
+            question = item.get("Question", item.get("question", ""))
+            answer = item.get("Answer", item.get("answer", ""))
+
+            # IT support history records are examples, not policy statements.
+            if not question and not answer and (
+                "subject" in item or "description" in item
+            ):
+                question = item.get("subject", "")
+                answer = item.get("description", "")
+                record_type = "it_support_ticket"
+                extra = {
+                    "priority": item.get("priority"),
+                    "requester_email": item.get("requesterEmail"),
+                    "created_at": item.get("createdAt"),
+                }
+            else:
+                record_type = "question_answer"
+                extra = {}
+
+            record_id = (
+                item.get("ID") or item.get("id") or item.get("ticketId")
+                or item.get("ticket_id") or f"record_{index}"
+            )
+            doc = _record_document(
+                source_name=source_name,
+                record_id=record_id,
+                question=question,
+                answer=answer,
+                category=item.get("Category", item.get("category", "General")),
+                record_type=record_type,
+                extra=extra,
+            )
+            add(doc, record_id)
+
+    elif isinstance(data, dict):
+        categories = data.get("categories", [])
+        if not isinstance(categories, list):
+            raise ValueError(f"'categories' must be a list in {source_name}")
+
+        for cat_index, category_data in enumerate(categories):
+            if not isinstance(category_data, dict):
+                continue
+            category_name = category_data.get("category", "General")
+            for item_index, item in enumerate(category_data.get("items", [])):
+                if not isinstance(item, dict):
+                    continue
+                record_id = item.get("id") or item.get("ID") or f"{cat_index}_{item_index}"
+                doc = _record_document(
+                    source_name=source_name,
+                    record_id=record_id,
+                    question=item.get("question", item.get("Question", "")),
+                    answer=item.get("answer", item.get("Answer", "")),
+                    category=category_name,
+                )
+                add(doc, record_id)
+    else:
+        raise ValueError(f"Unsupported JSON structure in {source_name}: {type(data).__name__}")
+
+    return documents, ids
+
+
+def load_all_files(batch_size: int = 100) -> int:
+    """Upsert all available dataset records into the existing collection."""
+    total = 0
+    per_source: dict[str, int] = {}
+
+    for file_path in _resolve_dataset_files():
+        logger.info("Reading dataset: %s", file_path.name)
+        data = load_json(file_path)
+        docs, ids = create_documents(data, file_path.stem)
+
+        for start in range(0, len(docs), batch_size):
+            stop = start + batch_size
+            # LangChain Chroma uses stable IDs to upsert existing records.
+            vector_db.add_documents(documents=docs[start:stop], ids=ids[start:stop])
+
+        per_source[file_path.name] = len(docs)
+        total += len(docs)
+        logger.info("Upserted %d records from %s", len(docs), file_path.name)
+
+    logger.info(
+        "Ingestion complete: processed=%d, collection_count=%d, by_source=%s",
+        total, vector_db._collection.count(), per_source,
+    )
+    return total
+
+
+def collection_count() -> int:
+    return int(vector_db._collection.count())
+
+
+if __name__ == "__main__":
+    load_all_files()
