@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+.dataset/
+
+# Environment variables
+.env
+.env.*
+
+# Node
+node_modules/
+dist/
+build/
+
+# Chroma database
+backend/chroma_db/
+
+# Mac
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
