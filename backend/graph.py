@@ -40,7 +40,7 @@ def knowledge_node(state: SmartDeskState) -> dict:
             "type": "escalation",
             "answer": result.get(
                 "answer",
-                "I don't know based on the available knowledge base.",
+                "I don’t have enough information.",
             ),
             "message": (
                 "I could not find sufficient supporting information. "
@@ -118,7 +118,6 @@ def route_by_intent(state: SmartDeskState) -> str:
     if intent == "ticket_status":
         return "ticket_status"
     return "other"
-
 
 def build_smartdesk_graph():
     """Build and compile the SmartDesk conditional-routing graph."""

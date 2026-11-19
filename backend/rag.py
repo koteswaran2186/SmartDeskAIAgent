@@ -41,7 +41,7 @@ Grounding rules:
 4. Do not invent leave balances, eligibility, dates, approval limits, contacts,
    payroll amounts, or procedures.
 5. If the evidence is insufficient, set sufficient_context=false and answer:
-   "I don't know based on the available knowledge base."
+   "I don’t have enough information."
 6. If the evidence is sufficient, provide a direct, useful answer and preserve
    important conditions and steps from the source.
 
@@ -107,7 +107,7 @@ def ask_knowledge_base(question: str) -> dict:
     matches = retrieve_knowledge(question)
     if not matches:
         return {
-            "answer": "I don't know based on the available knowledge base.",
+            "answer": "I don’t have enough information.",
             "escalate": True,
             "sources": [],
             "retrieved_count": 0,
@@ -131,12 +131,12 @@ def ask_knowledge_base(question: str) -> dict:
     if generated.sufficient_context:
         answer = generated.answer.strip()
         if not answer:
-            answer = "I don't know based on the available knowledge base."
+            answer = "I don’t have enough information."
             sufficient = False
         else:
             sufficient = True
     else:
-        answer = "I don't know based on the available knowledge base."
+        answer = "I don’t have enough information."
         sufficient = False
 
     return {

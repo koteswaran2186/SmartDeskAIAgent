@@ -48,10 +48,6 @@ function AssistantContent({ payload }) {
   const isPlaceholder = type === "create_ticket_pending" || type === "ticket_status_pending";
   return (
     <div className="assistant-content">
-      <div className={`answer-label ${isEscalation ? "warning" : isPlaceholder ? "muted" : ""}`}>
-        {isEscalation ? <CircleAlert size={15} /> : isPlaceholder ? <Clock3 size={15} /> : <ShieldCheck size={15} />}
-        {isEscalation ? "Knowledge not sufficient" : isPlaceholder ? "Phase 1 route check" : "SmartDesk response"}
-      </div>
       <p className="answer-text">{answer}</p>
       {payload?.requires_confirmation && (
         <div className="notice"><CircleAlert size={16} /> Escalation offer only. Jira ticket creation is not connected in Phase 1.</div>

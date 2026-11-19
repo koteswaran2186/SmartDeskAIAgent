@@ -47,7 +47,7 @@ class ChatRequest(BaseModel):
 def health():
     return {
         "status": "ok",
-        "orchestration": "langgraph",
+        "orchestration": "MultiAgent",
         "knowledge_collection_count": collection_count(),
     }
 
@@ -70,7 +70,6 @@ def graph_definition():
             "  F --> G"
         ),
     }
-
 
 @app.post("/chat")
 def chat(request: ChatRequest):
