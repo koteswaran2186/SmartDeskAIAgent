@@ -24,7 +24,6 @@ function SourceList({ sources }) {
   if (!Array.isArray(sources) || sources.length === 0) return null;
   return (
     <details className="sources">
-      <summary><Database size={14} /> Retrieved knowledge sources ({sources.length})</summary>
       <div className="source-list">
         {sources.map((source, index) => {
           const title = source.source || source.file_name || source.id || `Source ${index + 1}`;
@@ -59,10 +58,6 @@ function AssistantContent({ payload }) {
       )}
       {isPlaceholder && (
         <div className="notice"><Activity size={16} /> This confirms LangGraph reached the selected branch. No Jira API operation was performed.</div>
-      )}
-      <SourceList sources={payload?.sources} />
-      {payload?.retrieved_count !== undefined && (
-        <div className="retrieval-meta"><Database size={13} /> Retrieved document count: {payload.retrieved_count}</div>
       )}
     </div>
   );
