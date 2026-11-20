@@ -63,6 +63,7 @@ def handle_employee_message(
     message: str,
     employee_email: Optional[str] = None,
     confirm_ticket: Optional[bool] = None,
+    intent_override: Optional[str] = None,
 ) -> dict:
     message = message.strip()
     if not conversation_id or not message:
@@ -117,7 +118,15 @@ def handle_employee_message(
             "message": "Please confirm or cancel the pending ticket request.",
         }
 
-    decision = _classify(message)
+    # The LangGraph orchestrator may supply a classified intent. Keeping
+    # this optional preserves direct use of this service outside the graph.
+    allowed_intents = {"knowledge", "create_ticket", "ticket_status", "other"}
+    if intent_override is not None and intent_override not in allowed_intents:
+        raise ValueError(f"Unsupported intent: {intent_override}")
+    decision = _classify(message) if intent_override is None else IntentDecision(
+        intent=intent_override,
+        ticket_summary=message[:180] if intent_override == "create_ticket" else None,
+    )
     intent = decision.intent.lower().strip()
 
     if intent == "knowledge":
@@ -126,7 +135,8 @@ def handle_employee_message(
             return {
                 "type": "knowledge_answer",
                 "answer": result["answer"],
-                "sources": result["sources"],
+                "sources": result.get("sources", []),
+                "retrieved_count": result.get("retrieved_count", 0),
             }
         pending_data = {
             "summary": f"Knowledge-base escalation: {message[:180]}",
@@ -138,18 +148,22 @@ def handle_employee_message(
             PENDING_TICKETS[conversation_id] = pending_data
             return {
                 "type": "escalation",
-                "answer": "I don't know based on the available knowledge base.",
+                "answer": "I don't have enough information.",
                 "message": (
                     "Would you like me to create a support ticket? "
                     "Please provide your employee email if you want to proceed."
                 ),
                 "requires_confirmation": True,
+                "sources": result.get("sources", []),
+                "retrieved_count": result.get("retrieved_count", 0),
             }
         return {
             "type": "escalation",
-            "answer": "I don't know based on the available knowledge base.",
+            "answer": "I don't have enough information.",
             "message": "Would you like me to create a support ticket?",
             "requires_confirmation": True,
+            "sources": result.get("sources", []),
+            "retrieved_count": result.get("retrieved_count", 0),
             "ticket_preview": {
                 "summary": pending_data["summary"],
                 "description": pending_data["description"],

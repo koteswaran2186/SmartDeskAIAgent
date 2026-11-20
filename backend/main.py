@@ -27,8 +27,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="SmartDesk AI Agent",
-    version="1.1.0",
-    description="LangGraph conditional routing with existing SmartDesk RAG.",
+    version="1.2.0",
+    description="SmartDesk hybrid RAG: Chroma dense search + BM25 lexical search + grounded LLM answers.",
     lifespan=lifespan,
 )
 
@@ -47,7 +47,8 @@ class ChatRequest(BaseModel):
 def health():
     return {
         "status": "ok",
-        "orchestration": "MultiAgent",
+        "orchestration": "KnowledgeRAG",
+        "retrieval_strategy": "hybrid_bm25_dense_rrf",
         "knowledge_collection_count": collection_count(),
     }
 
@@ -59,17 +60,15 @@ def graph_definition():
         "format": "mermaid",
         "diagram": (
             "flowchart TD\n"
-            "  A[START] --> B{Route by intent}\n"
-            "  B -->|knowledge| C[Knowledge RAG node]\n"
-            "  B -->|create_ticket| D[Create ticket placeholder]\n"
-            "  B -->|ticket_status| E[Ticket status placeholder]\n"
-            "  B -->|other| F[Clarification node]\n"
-            "  C --> G[END]\n"
-            "  D --> G\n"
-            "  E --> G\n"
-            "  F --> G"
+            "  A[User Query] --> B[Chroma Dense Search + BM25 Keyword Search]\n"
+            "  B --> C[Reciprocal Rank Fusion]\n"
+            "  C --> D[LLM Grounded Answer]\n"
+            "  D --> E{Evidence sufficient?}\n"
+            "  E -->|Yes| F[Return Answer + Sources]\n"
+            "  E -->|No| G[Offer Support Ticket]"
         ),
     }
+
 
 @app.post("/chat")
 def chat(request: ChatRequest):
