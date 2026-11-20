@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langchain_core.prompts import ChatPromptTemplate
 from backend.config import llm, logger
 from backend.rag import ask_knowledge_base
-from backend.jira_service import create_ticket
+from backend.jira_service import create_ticket, get_ticket_status, get_employee_tickets
 
 
 Intent = Literal["knowledge", "create_ticket", "ticket_status", "other"]
@@ -186,7 +186,27 @@ def explicit_ticket_node(state: SmartDeskState) -> dict:
 
 
 def ticket_status_node(state: SmartDeskState) -> dict:
-    return {"response": {"type": "ticket_status_not_enabled", "message": "Ticket-status lookup is not part of this Jira-creation workflow yet."}}
+    session = state.get("jira_session")
+    if not session:
+        return {"response": {"type": "ticket_status_error", "message": "Jira is not connected. Select Connect Jira before checking ticket status."}}
+    message = state.get("message", "")
+    import re
+    key_match = re.search(r"\b([A-Z][A-Z0-9]+-\d+)\b", message.upper())
+    try:
+        if key_match:
+            ticket = get_ticket_status(session, key_match.group(1))
+            return {"response": {"type": "ticket_status", "lookup": "ticket_key", "tickets": [ticket],
+                                  "message": f"Current status of {ticket['key']}: {ticket['status']}."}}
+        email = state.get("employee_email")
+        if not email:
+            return {"response": {"type": "request_email", "message": "Please enter your employee email in the email field below to find your Jira tickets, or include a ticket key such as SD-123 in your message."}}
+        tickets = get_employee_tickets(session, email)
+        return {"response": {"type": "ticket_status", "lookup": "employee_email", "tickets": tickets,
+                              "message": (f"Found {len(tickets)} Jira ticket(s) for {email}." if tickets
+                                          else f"No Jira tickets were found for {email}.")}}
+    except Exception as exc:
+        logger.exception("Jira ticket-status lookup failed")
+        return {"response": {"type": "ticket_status_error", "message": str(exc)}}
 
 
 def clarification_node(state: SmartDeskState) -> dict:

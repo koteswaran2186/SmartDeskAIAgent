@@ -7,7 +7,7 @@ import {
 const INTENTS = [
   { value: "knowledge", label: "Knowledge base", hint: "Ask HR / IT / payroll / onboarding questions" },
   { value: "create_ticket", label: "Create ticket", hint: "Prepare a Jira ticket preview" },
-  { value: "ticket_status", label: "Ticket status", hint: "Phase 1 route placeholder – does not query Jira" },
+  { value: "ticket_status", label: "Ticket status", hint: "Check a Jira key or list your tickets by employee email" },
   { value: "other", label: "Other / clarification", hint: "Test the clarification route" }
 ];
 
@@ -106,11 +106,29 @@ function AssistantContent({ payload }) {
           <p>Ticket ID: {payload.ticket.id}</p>
           <p>Ticket key: {payload.ticket.key}</p>
           {payload.ticket.url && <a href={payload.ticket.url} target="_blank" rel="noreferrer">Open Jira ticket {payload.ticket.key}</a>}
+          {payload.ticket.key && <button type="button" onClick={() => payload.onCheckStatus?.(payload.ticket.key)}>Check current status</button>}
         </div>
       )}
-      {isPlaceholder && (
-        <div className="notice"><Activity size={16} /> This route is outside the current implementation scope.</div>
+      {payload?.type === "ticket_status" && (
+        <div className="ticket-status-results">
+          <strong>Jira ticket status</strong>
+          <p>{payload.message}</p>
+          {Array.isArray(payload.tickets) && payload.tickets.length > 0 && (
+            <div className="ticket-status-list">
+              {payload.tickets.map(ticket => (
+                <div className="ticket-status-item" key={ticket.key || ticket.id}>
+                  <div><strong>{ticket.key}</strong> <span className="ticket-status-badge">{ticket.status}</span></div>
+                  <p>{ticket.summary || "(No summary)"}</p>
+                  <small>Priority: {ticket.priority || "Not set"} · Updated: {ticket.updated ? new Date(ticket.updated).toLocaleString() : "Not available"}</small>
+                  {ticket.url && <a href={ticket.url} target="_blank" rel="noreferrer">Open in Jira</a>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
+      {payload?.type === "ticket_status_error" && <div className="notice"><Activity size={16} /> {payload.message}</div>}
+      {payload?.type === "request_email" && <div className="notice">{payload.message}</div>}
     </div>
   );
 }
@@ -187,6 +205,9 @@ export default function App() {
       if (data.type === "ticket_confirmation") {
         payload.onConfirm = (fields) => callChat({ message: "Confirm Jira ticket creation", confirm_ticket: true, ticket_fields: fields });
         payload.onCancel = () => callChat({ message: "Cancel Jira ticket creation", confirm_ticket: false });
+      }
+      if (data.type === "ticket_created") {
+        payload.onCheckStatus = (key) => callChat({ message: `Check Jira ticket status for ${key}`, intent: "ticket_status" });
       }
       setMessages(prev => [...prev, { role: "assistant", payload }]);
     } catch (error) {
@@ -267,6 +288,8 @@ export default function App() {
         </section>
         <footer className="composer-wrap">
           <div className="employee-email-entry">
+            <label htmlFor="employee-email">Employee email (required for ticket creation and email-based status lookup)</label>
+            <input id="employee-email" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@company.com" />
           </div>
           {apiError && <div className="error-banner"><CircleAlert size={15} /> {apiError}</div>}
           <form className="composer" onSubmit={sendMessage}>

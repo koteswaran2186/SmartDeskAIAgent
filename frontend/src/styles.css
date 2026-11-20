@@ -724,3 +724,15 @@ textarea {
 .ticket-created-result{margin-top:12px;padding:14px;border:1px solid #abefc6;background:#ecfdf3;border-radius:9px;color:#05603a}
 .ticket-created-result p{margin:6px 0;font-size:13px}
 .ticket-created-result a{font-weight:700;color:#175cd3}
+
+
+/* Jira ticket-status results */
+.ticket-status-results { margin-top: 10px; }
+.ticket-status-list { display: grid; gap: 10px; margin-top: 10px; }
+.ticket-status-item { border: 1px solid var(--border, #d9dee7); border-radius: 10px; padding: 12px; }
+.ticket-status-item p { margin: 6px 0; }
+.ticket-status-item small { display: block; opacity: .75; margin-bottom: 6px; }
+.ticket-status-badge { display: inline-block; margin-left: 6px; padding: 3px 8px; border-radius: 999px; background: #e8f1ff; color: #174ea6; font-size: 12px; }
+.employee-email-entry { display: grid; gap: 5px; margin-bottom: 8px; }
+.employee-email-entry label { font-size: 12px; opacity: .8; }
+.employee-email-entry input { width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--border, #d9dee7); border-radius: 8px; background: transparent; color: inherit; }

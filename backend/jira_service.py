@@ -156,3 +156,70 @@ def create_ticket(
         "key": key,
         "url": f"{site_url}/browse/{key}" if key else None,
     }
+
+
+def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
+    fields = issue.get("fields", {}) or {}
+    status = fields.get("status") or {}
+    priority = fields.get("priority") or {}
+    issue_type = fields.get("issuetype") or {}
+    assignee = fields.get("assignee") or {}
+    key = issue.get("key")
+    return {
+        "id": issue.get("id"),
+        "key": key,
+        "summary": fields.get("summary"),
+        "status": status.get("name", "Unknown"),
+        "status_category": (status.get("statusCategory") or {}).get("name"),
+        "priority": priority.get("name"),
+        "issue_type": issue_type.get("name"),
+        "assignee": assignee.get("displayName") if assignee else None,
+        "created": fields.get("created"),
+        "updated": fields.get("updated"),
+        "url": f"{site_url.rstrip('/')}/browse/{key}" if key else None,
+    }
+
+
+def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
+    """Fetch one Jira issue by its key and return its current status and metadata."""
+    if not session:
+        raise PermissionError("Jira is not connected. Select Connect Jira and authorize your account first.")
+    issue_key = (issue_key or "").strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", issue_key):
+        raise ValueError("Enter a valid Jira ticket key, for example SD-123.")
+    url = (f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
+           f"/rest/api/3/issue/{issue_key}")
+    response = requests.get(
+        url, params={"fields": "summary,status,priority,issuetype,assignee,created,updated"},
+        headers=_jira_headers(session), timeout=30,
+    )
+    if response.status_code == 404:
+        raise ValueError(f"Jira ticket {issue_key} was not found or is not visible to the connected account.")
+    if not response.ok:
+        raise RuntimeError(f"Jira status lookup failed (HTTP {response.status_code}): {response.text[:500]}")
+    return _format_issue(response.json(), session.get("site_url", ""))
+
+
+def get_employee_tickets(session: dict, employee_email: str, max_results: int = 25) -> list[dict[str, Any]]:
+    """Find Jira issues whose required Employee Email field matches the employee."""
+    if not session:
+        raise PermissionError("Jira is not connected. Select Connect Jira and authorize your account first.")
+    employee_email = (employee_email or "").strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
+        raise ValueError("A valid employee email address is required to search tickets.")
+    # customfield_10044 is the Employee Email field used by ticket creation.
+    jql = f'cf[10044] ~ "{employee_email}" ORDER BY updated DESC'
+    url = (f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
+           "/rest/api/3/search")
+    response = requests.get(
+        url, params={"jql": jql, "maxResults": max(1, min(max_results, 100)),
+                     "fields": "summary,status,priority,issuetype,assignee,created,updated"},
+        headers=_jira_headers(session), timeout=30,
+    )
+    if not response.ok:
+        raise RuntimeError(
+            "Jira employee-ticket search failed. Confirm the connected account has Browse Projects "
+            f"permission and that customfield_10044 is searchable (HTTP {response.status_code}): {response.text[:500]}"
+        )
+    data = response.json()
+    return [_format_issue(issue, session.get("site_url", "")) for issue in data.get("issues", [])]
