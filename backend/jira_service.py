@@ -1,150 +1,158 @@
-"""Jira Cloud integration for creating and retrieving employee support issues."""
+"""Jira Cloud REST API integration for SmartDesk support tickets."""
+from __future__ import annotations
+
 import os
-from typing import Any, Dict, List
-from urllib.parse import urljoin
+import re
+from pathlib import Path
+from typing import Any
 
 import requests
-from requests.auth import HTTPBasicAuth
 from dotenv import load_dotenv
 
-from pathlib import Path
-
-BASE_DIR = Path(__file__).resolve().parent
-
-load_dotenv(BASE_DIR / ".env", override=False)
-
-JIRA_BASE_URL = os.getenv("JIRA_BASE_URL", "").rstrip("/")
-JIRA_EMAIL = os.getenv("JIRA_EMAIL", "")
-JIRA_API_TOKEN = os.getenv("JIRA_API_TOKEN", "")
-JIRA_PROJECT_KEY = os.getenv("JIRA_PROJECT_KEY", "KAN")
-JIRA_ISSUE_TYPE_ID = os.getenv("JIRA_ISSUE_TYPE_ID", "10008")
-# Optional Jira custom field ID, e.g. customfield_10123.
-JIRA_EMPLOYEE_EMAIL_FIELD = os.getenv("JIRA_EMPLOYEE_EMAIL_FIELD", "").strip()
+# Load the project-root .env regardless of the process working directory.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
-def _validate_config():
-    missing = [
-        name for name, value in {
-            "JIRA_BASE_URL": JIRA_BASE_URL,
-            "JIRA_EMAIL": JIRA_EMAIL,
-            "JIRA_API_TOKEN": JIRA_API_TOKEN,
-        }.items() if not value
-    ]
-    if missing:
-        raise RuntimeError("Missing Jira configuration: " + ", ".join(missing))
-
-
-def _request(method: str, path: str, **kwargs):
-    _validate_config()
-    url = f"{JIRA_BASE_URL}{path}"
-    response = requests.request(
-        method,
-        url,
-        auth=HTTPBasicAuth(JIRA_EMAIL, JIRA_API_TOKEN),
-        headers={"Accept": "application/json", "Content-Type": "application/json"},
-        timeout=30,
-        **kwargs,
-    )
-    response.raise_for_status()
-    if response.status_code == 204 or not response.content:
-        return {}
-    return response.json()
-
-
-def _adf_description(employee_email: str, description: str) -> dict:
-    text = f"Employee email: {employee_email}\n\nIssue description:\n{description}"
+def _jira_headers(session: dict) -> dict[str, str]:
     return {
-        "type": "doc",
-        "version": 1,
-        "content": [
-            {
-                "type": "paragraph",
-                "content": [{"type": "text", "text": text}],
-            }
-        ],
+        "Authorization": f"Bearer {session['access_token']}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
     }
+
+
+def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
+    """Resolve and validate the configured issue type against this project's create metadata."""
+    configured_id = os.getenv("JIRA_ISSUE_TYPE_ID", "").strip()
+    configured_name = os.getenv("JIRA_ISSUE_TYPE_NAME", "Task").strip()
+
+    url = (
+        f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
+        f"/rest/api/3/issue/createmeta/{project}/issuetypes"
+    )
+    response = requests.get(url, headers=_jira_headers(session), timeout=30)
+    if not response.ok:
+        raise RuntimeError(
+            "Could not retrieve Jira issue types for project "
+            f"'{project}' (HTTP {response.status_code}): {response.text[:500]}"
+        )
+
+    issue_types = response.json().get("issueTypes", [])
+    if not issue_types:
+        raise RuntimeError(
+            f"Jira returned no creatable issue types for project '{project}'. "
+            "Check the project key and the connected user's Create Issues permission."
+        )
+
+    # Prefer an exact ID match when configured; otherwise resolve by exact name.
+    selected = None
+    if configured_id:
+        selected = next((item for item in issue_types if str(item.get("id")) == configured_id), None)
+    else:
+        selected = next(
+            (item for item in issue_types
+             if item.get("name", "").casefold() == configured_name.casefold()),
+            None,
+        )
+
+    if not selected:
+        available = ", ".join(
+            f"{item.get('name')} (ID: {item.get('id')})" for item in issue_types
+        )
+        configured = (
+            f"ID '{configured_id}'" if configured_id
+            else f"name '{configured_name}'"
+        )
+        raise RuntimeError(
+            f"Configured Jira issue type {configured} is not available for project "
+            f"'{project}'. Available issue types: {available}. "
+            "Set JIRA_ISSUE_TYPE_ID to one of the listed IDs, or remove it and set "
+            "JIRA_ISSUE_TYPE_NAME to an available name."
+        )
+
+    return {"id": str(selected["id"]), "name": str(selected["name"])}
 
 
 def create_ticket(
+    session: dict,
+    *,
     summary: str,
     description: str,
+    employee_id: str,
     employee_email: str,
-) -> Dict[str, Any]:
-    """Create a Jira issue. Call this only after explicit employee confirmation."""
-    summary = summary.strip()
-    description = description.strip()
-    employee_email = employee_email.strip().lower()
+    priority: str = "Medium",
+    labels: list[str] | None = None,
+) -> dict[str, Any]:
+    if not session:
+        raise PermissionError(
+            "Jira is not connected. Select Connect Jira and authorize your account first."
+        )
 
-    if not summary or not description or not employee_email:
-        raise ValueError("summary, description and employee_email are required.")
+    summary = (summary or "").strip()
+    description = (description or "").strip()
+    employee_id = (employee_id or "").strip()
+    employee_email = (employee_email or "").strip().lower()
+    if not summary or not description or not employee_id or not employee_email:
+        raise ValueError("Summary, description, employee ID and employee email are required.")
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
+        raise ValueError("A valid employee email address is required.")
+    if priority not in {"Lowest", "Low", "Medium", "High", "Highest"}:
+        raise ValueError("Unsupported priority")
 
+    site_url = session.get("site_url", "").rstrip("/")
+    project = os.getenv("JIRA_PROJECT_KEY", "").strip()
+    if not project:
+        raise RuntimeError("Set JIRA_PROJECT_KEY in the project-root .env file.")
+
+    # Do not assume an issue type ID is portable between Jira sites/projects.
+    issue_type = _resolve_issue_type(session, project)
+
+    lines = [f"Employee ID: {employee_id}", f"Employee Email: {employee_email}", "Source: SmartDesk AI", "", description]
+    normalized_labels = [
+        re.sub(r"\s+", "-", str(label).strip())
+        for label in (labels or [])
+        if label and str(label).strip()
+    ]
     fields = {
-        "project": {"key": JIRA_PROJECT_KEY},
-        "issuetype": {"id": JIRA_ISSUE_TYPE_ID},
+        "project": {"key": project},
+        "issuetype": {"id": issue_type["id"]},
         "summary": summary[:250],
-        "description": _adf_description(employee_email, description),
-    }
-
-    # If configured, store email in a dedicated searchable Jira custom field.
-    if JIRA_EMPLOYEE_EMAIL_FIELD:
-        fields[JIRA_EMPLOYEE_EMAIL_FIELD] = employee_email
-
-    result = _request("POST", "/rest/api/3/issue", json={"fields": fields})
-    return {
-        "key": result.get("key"),
-        "id": result.get("id"),
-        "self": result.get("self"),
-    }
-
-
-def get_employee_tickets(employee_email: str) -> List[dict]:
-    """Return issues associated with an employee email.
-
-    Preferred: configure JIRA_EMPLOYEE_EMAIL_FIELD and use that field.
-    Fallback: search issue descriptions for the email stored at creation time.
-    """
-    email = employee_email.strip().lower()
-    if not email:
-        raise ValueError("employee_email is required.")
-
-    escaped_email = email.replace("\\", "\\\\").replace('"', '\\"')
-    if JIRA_EMPLOYEE_EMAIL_FIELD:
-        # Jira JQL custom-field identifiers can be used as cf[NNNNN] or field names.
-        field_ref = JIRA_EMPLOYEE_EMAIL_FIELD
-        if field_ref.startswith("customfield_"):
-            field_ref = "cf[" + field_ref.split("_", 1)[1] + "]"
-        jql = (
-            f'project = "{JIRA_PROJECT_KEY}" AND '
-            f'{field_ref} = "{escaped_email}" ORDER BY created DESC'
-        )
-    else:
-        jql = (
-            f'project = "{JIRA_PROJECT_KEY}" AND '
-            f'description ~ "\\"{escaped_email}\\"" ORDER BY created DESC'
-        )
-
-    result = _request(
-        "GET",
-        "/rest/api/3/search/jql",
-        params={
-            "jql": jql,
-            "fields": "summary,status,created,assignee,reporter",
-            "maxResults": 50,
+        "customfield_10044": employee_email,
+        "description": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+                {
+                    "type": "paragraph",
+                    "content": [{"type": "text", "text": line or " "}],
+                }
+                for line in "\\n".join(lines).splitlines()
+            ],
         },
-    )
+        "labels": normalized_labels,
+        "priority": {"name": priority},
+    }
 
-    tickets = []
-    for issue in result.get("issues", []):
-        fields = issue.get("fields", {})
-        status = fields.get("status") or {}
-        assignee = fields.get("assignee") or {}
-        tickets.append(
-            {
-                "ticket_id": issue.get("key"),
-                "summary": fields.get("summary"),
-                "status": status.get("name"),
-                "created": fields.get("created"),
-                "assignee": assignee.get("displayName"),
-            }
+    url = (
+        f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
+        "/rest/api/3/issue"
+    )
+    response = requests.post(
+        url,
+        json={"fields": fields},
+        headers=_jira_headers(session),
+        timeout=30,
+    )
+    if not response.ok:
+        raise RuntimeError(
+            f"Jira returned HTTP {response.status_code}: {response.text[:700]}"
         )
-    return tickets
+
+    data = response.json()
+    key = data.get("key")
+    return {
+        "id": data.get("id"),
+        "key": key,
+        "url": f"{site_url}/browse/{key}" if key else None,
+    }

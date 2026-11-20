@@ -62,7 +62,7 @@ Grounding and generation rules:
 8. Do not invent leave balances, eligibility, dates, approval limits, contacts,
    payroll amounts, employee-specific information, or procedures.
 9. If evidence is insufficient, set sufficient_context=false and answer exactly:
-   "I don't know based on the available knowledge base."
+   "I don't have enough information in the knowledge base."
 10. If evidence is sufficient, produce a complete answer, not just a summary label
     or a copied source heading. Preserve exact source terminology where appropriate.
 11. Do not claim that a source says something unless that information appears in it.

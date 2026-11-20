@@ -8,13 +8,17 @@ dependencies on other project modules.
 import logging
 import os
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from openai import OpenAI
 
-# ── Load .env ────────────────────────────────────────────────
-load_dotenv()
+# ── Load project-root .env ────────────────────────────────────
+# config.py is in backend/; the shared .env is in the project root.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ENV_FILE = PROJECT_ROOT / ".env"
+load_dotenv(ENV_FILE, override=False)
 
 # ── Logger ───────────────────────────────────────────────────
 def get_logger(name: str) -> logging.Logger:

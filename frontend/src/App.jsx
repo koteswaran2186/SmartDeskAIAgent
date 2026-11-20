@@ -6,7 +6,7 @@ import {
 
 const INTENTS = [
   { value: "knowledge", label: "Knowledge base", hint: "Ask HR / IT / payroll / onboarding questions" },
-  { value: "create_ticket", label: "Create ticket", hint: "Phase 1 route placeholder – does not create Jira tickets" },
+  { value: "create_ticket", label: "Create ticket", hint: "Prepare a Jira ticket preview" },
   { value: "ticket_status", label: "Ticket status", hint: "Phase 1 route placeholder – does not query Jira" },
   { value: "other", label: "Other / clarification", hint: "Test the clarification route" }
 ];
@@ -49,10 +49,16 @@ function SourceList({ sources }) {
 }
 
 function AssistantContent({ payload }) {
+  const [ticketSummary, setTicketSummary] = useState(payload?.ticket_preview?.summary || "");
+  const [ticketDescription, setTicketDescription] = useState(payload?.ticket_preview?.description || "");
+  const [employeeId, setEmployeeId] = useState(payload?.ticket_preview?.employee_id || "");
+  const [employeeEmail, setEmployeeEmail] = useState(payload?.ticket_preview?.employee_email || "");
+  const [priority, setPriority] = useState(payload?.ticket_preview?.priority || "Medium");
+  const [labels, setLabels] = useState((payload?.ticket_preview?.labels || []).join(", "));
   const type = payload?.type || "assistant";
   const answer = readResponse(payload);
   const isEscalation = type === "escalation";
-  const isPlaceholder = type === "create_ticket_pending" || type === "ticket_status_pending";
+  const isPlaceholder = type === "ticket_status_not_enabled";
   return (
     <div className="assistant-content">
       <p className="answer-text">{answer}</p>
@@ -69,8 +75,38 @@ function AssistantContent({ payload }) {
           {payload.retrieval_strategy ? ` · ${payload.retrieval_strategy}` : ""}
         </small>
       )}
-      {payload?.requires_confirmation && (
-        <div className="notice"><CircleAlert size={16} /> Ticket creation is not performed here. This is an offer to raise a support ticket.</div>
+      {payload?.type === "ticket_confirmation" && payload?.ticket_preview && (
+        <div className="ticket-preview">
+          <strong>Ticket preview — please review</strong>
+          <label className="ticket-description-label">Issue summary</label>
+          <input className="ticket-description-edit" value={ticketSummary} onChange={e => setTicketSummary(e.target.value)} />
+          <label className="ticket-description-label">Issue description</label>
+          <textarea className="ticket-description-edit" value={ticketDescription} onChange={e => setTicketDescription(e.target.value)} rows={5} />
+          <label className="ticket-description-label">Employee ID *</label>
+          <input className="ticket-description-edit" value={employeeId} onChange={e => setEmployeeId(e.target.value)} placeholder="Enter your employee ID" required />
+          <label className="ticket-description-label">Employee Email *</label>
+          <input className="ticket-description-edit" type="email" value={employeeEmail} onChange={e => setEmployeeEmail(e.target.value)} placeholder="Enter your employee email" required />
+          <label className="ticket-description-label">Priority</label>
+          <select className="ticket-description-edit" value={priority} onChange={e => setPriority(e.target.value)}>
+            {['Lowest','Low','Medium','High','Highest'].map(x => <option key={x}>{x}</option>)}
+          </select>
+          <label className="ticket-description-label">Labels (comma-separated)</label>
+          <input className="ticket-description-edit" value={labels} onChange={e => setLabels(e.target.value)} placeholder="IT-Support, Payroll" />
+          <p><b>Category:</b> {payload.ticket_preview.category}</p>
+          <div className="ticket-actions">
+            <button type="button" onClick={() => payload.onConfirm?.({summary:ticketSummary, description:ticketDescription, employee_id:employeeId, employee_email:employeeEmail, priority, labels:labels.split(",").map(x=>x.trim()).filter(Boolean)})}>Confirm and create Jira ticket</button>
+            <button type="button" className="cancel-ticket" onClick={() => payload.onCancel?.()}>Cancel</button>
+          </div>
+          <small>No Jira issue is created until you select Confirm.</small>
+        </div>
+      )}
+      {payload?.type === "ticket_created" && payload?.ticket && (
+        <div className="ticket-created-result">
+          <strong>Jira ticket created successfully</strong>
+          <p>Ticket ID: {payload.ticket.id}</p>
+          <p>Ticket key: {payload.ticket.key}</p>
+          {payload.ticket.url && <a href={payload.ticket.url} target="_blank" rel="noreferrer">Open Jira ticket {payload.ticket.key}</a>}
+        </div>
       )}
       {isPlaceholder && (
         <div className="notice"><Activity size={16} /> This route is outside the current implementation scope.</div>
@@ -81,6 +117,7 @@ function AssistantContent({ payload }) {
 
 export default function App() {
   const [email, setEmail] = useState("");
+  const [jiraStatus, setJiraStatus] = useState({connected:false, site_name:null});
   const [input, setInput] = useState("");
   const [intent, setIntent] = useState("knowledge");
   const [conversationId, setConversationId] = useState(newConversationId);
@@ -112,7 +149,12 @@ export default function App() {
     }
   }
 
-  useEffect(() => { checkHealth(); }, []);
+  async function checkJiraStatus() {
+    try { const r = await fetch("/api/jira/status", {credentials:"include"}); const d = await r.json(); setJiraStatus(d); }
+    catch { setJiraStatus({connected:false}); }
+  }
+  useEffect(() => { checkHealth(); checkJiraStatus(); }, []);
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("jira") === "connected") { checkJiraStatus(); window.history.replaceState({}, "", window.location.pathname); } }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
   async function sendMessage(event) {
@@ -126,32 +168,38 @@ export default function App() {
     setBusy(true);
     setApiError("");
 
-    const requestBody = {
-      conversation_id: conversationId,
-      message,
-      intent,
-      ...(email.trim() ? { employee_email: email.trim() } : {})
-    };
+    await callChat({ message, intent, confirm_ticket: null });
+  }
 
+  async function callChat({ message, intent: requestIntent = "knowledge", confirm_ticket = null, ticket_description_override = null, ticket_fields = null }) {
+    setBusy(true);
+    setApiError("");
     try {
       const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody)
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation_id: conversationId, message, intent: requestIntent,
+          confirm_ticket, ticket_description_override, ticket_fields,
+          ...(email.trim() ? { employee_email: email.trim() } : {}) })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || data.message || `Request failed (${response.status})`);
-      setMessages(prev => [...prev, { role: "assistant", payload: data }]);
+      const payload = { ...data };
+      if (data.type === "ticket_confirmation") {
+        payload.onConfirm = (fields) => callChat({ message: "Confirm Jira ticket creation", confirm_ticket: true, ticket_fields: fields });
+        payload.onCancel = () => callChat({ message: "Cancel Jira ticket creation", confirm_ticket: false });
+      }
+      setMessages(prev => [...prev, { role: "assistant", payload }]);
     } catch (error) {
       setApiError(error.message);
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        payload: { type: "error", message: `Request failed: ${error.message}` }
-      }]);
-    } finally {
-      setBusy(false);
+      setMessages(prev => [...prev, { role: "assistant", payload: { type: "error", message: `Request failed: ${error.message}` } }]);
+    } finally { setBusy(false); }
     }
+
+  async function continueTicketWithEmail() {
+    if (!email.trim()) { setApiError("Please enter your employee email first."); return; }
+    await callChat({ message: "Continue ticket preview", confirm_ticket: null });
   }
+
   function startNewChat() {
     setConversationId(newConversationId());
     setMessages([]);
@@ -172,6 +220,10 @@ export default function App() {
         <div className="brand">
           <div className="brand-icon"><Bot size={23} /></div>
           <div><strong>SmartDesk AI</strong><span>AI SUPPORT WORKSPACE</span></div>
+        </div>
+        <div className="jira-connect-card">
+          <div className="jira-connect-status">{jiraStatus.connected ? `Connected: ${jiraStatus.site_name || "Jira"}` : "Jira not connected"}</div>
+          {jiraStatus.connected ? <button onClick={async()=>{await fetch("/api/jira/logout",{method:"POST",credentials:"include"});checkJiraStatus();}}>Disconnect Jira</button> : <button onClick={()=>{window.location.href="/api/jira/login";}}>Connect Jira</button>}
         </div>
         <div className="sidebar-bottom">
           <div className="health-card">
@@ -214,6 +266,8 @@ export default function App() {
           )}
         </section>
         <footer className="composer-wrap">
+          <div className="employee-email-entry">
+          </div>
           {apiError && <div className="error-banner"><CircleAlert size={15} /> {apiError}</div>}
           <form className="composer" onSubmit={sendMessage}>
             <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => {
@@ -221,7 +275,7 @@ export default function App() {
             }} placeholder="Type your question or support request…" rows={1} />
             <button type="submit" disabled={!input.trim() || busy} aria-label="Send message">{busy ? <span className="spinner" /> : <Send size={18} />}</button>
           </form>
-          <div className="composer-foot"><span>Enter to send · Shift + Enter for a new line</span><span><ShieldCheck size={13} /> Phase 1: Jira actions are placeholders</span></div>
+          <div className="composer-foot"><span>Enter to send · Shift + Enter for a new line</span><span><ShieldCheck size={13} /> Jira ticket creation requires your confirmation</span></div>
         </footer>
       </main>
     </div>
