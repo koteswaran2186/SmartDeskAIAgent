@@ -70,7 +70,7 @@ def _preview_payload(conversation_id: str, pending: dict) -> dict:
             "employee_id": pending.get("employee_id", ""), "labels": pending.get("labels", []),
             "original_query": pending.get("original_query", ""),
         },
-        "message": "I don't have enough information.Please create new Jira ticket with details. Select Confirm to create it or Cancel to discard the request.",
+        "message": "Please review the ticket details. No Jira ticket has been created. Select Confirm to create it or Cancel to discard the request.",
     }
 
 
@@ -199,7 +199,10 @@ def ticket_status_node(state: SmartDeskState) -> dict:
                                   "message": f"Current status of {ticket['key']}: {ticket['status']}."}}
         email = state.get("employee_email")
         if not email:
-            return {"response": {"type": "request_email", "message": "Please enter your employee email in the email field below to find your Jira tickets, or include a ticket key such as SD-123 in your message."}}
+            email_match = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", message, re.IGNORECASE)
+            email = email_match.group(0).strip().lower() if email_match else None
+        if not email:
+            return {"response": {"type": "request_email", "message": "To find tickets by employee, type your work email address in the chat, or include a ticket key such as SD-123."}}
         tickets = get_employee_tickets(session, email)
         return {"response": {"type": "ticket_status", "lookup": "employee_email", "tickets": tickets,
                               "message": (f"Found {len(tickets)} Jira ticket(s) for {email}." if tickets

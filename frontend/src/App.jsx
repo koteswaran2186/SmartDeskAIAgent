@@ -48,6 +48,82 @@ function SourceList({ sources }) {
   );
 }
 
+const fmtDate = value => (value ? new Date(value).toLocaleString() : "Not available");
+
+const ui = {
+  card: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 10, padding: "12px 14px", marginTop: 10 },
+  row: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" },
+  muted: { opacity: 0.75 },
+  pre: { whiteSpace: "pre-wrap", wordBreak: "break-word", margin: "6px 0 0" },
+  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "6px 16px", margin: "10px 0" }
+};
+
+function statusColors(category) {
+  if (category === "Done") return { background: "rgba(34,160,90,.18)", color: "#22a05a" };
+  if (category === "In Progress") return { background: "rgba(50,120,230,.18)", color: "#3a7be0" };
+  return { background: "rgba(128,128,128,.22)", color: "inherit" };
+}
+
+function StatusBadge({ status, category }) {
+  return (
+    <span className="ticket-status-badge" style={{ ...statusColors(category), padding: "2px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600 }}>
+      {status || "Unknown"}
+    </span>
+  );
+}
+
+function TicketSelection({ tickets, onView }) {
+  return (
+    <div className="ticket-status-list">
+      {tickets.map((ticket, index) => (
+        <div className="ticket-status-item" style={ui.card} key={ticket.key || ticket.id}>
+          <div style={ui.row}>
+            <div><span style={ui.muted}>{index + 1}.</span> <strong>{ticket.key}</strong> <StatusBadge status={ticket.status} category={ticket.status_category} /></div>
+            {onView && <button type="button" onClick={() => onView(ticket.key)}>View details</button>}
+          </div>
+          <p>{ticket.summary || "(No summary)"}</p>
+          <small>Priority: {ticket.priority || "Not set"} · Updated: {fmtDate(ticket.updated)}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TicketDetails({ ticket, onRefresh }) {
+  const comments = ticket.comments || [];
+  return (
+    <div className="ticket-details" style={ui.card}>
+      <div style={ui.row}>
+        <div><strong>{ticket.key}</strong> <StatusBadge status={ticket.status} category={ticket.status_category} /></div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {onRefresh && <button type="button" onClick={() => onRefresh(ticket.key)}>Refresh status</button>}
+          {ticket.url && <a href={ticket.url} target="_blank" rel="noreferrer">Open in Jira</a>}
+        </div>
+      </div>
+      <h4 style={{ margin: "10px 0 0" }}>{ticket.summary || "(No summary)"}</h4>
+      <div style={ui.grid}>
+        <small><b>Priority:</b> {ticket.priority || "Not set"}</small>
+        <small><b>Type:</b> {ticket.issue_type || "Not set"}</small>
+        <small><b>Assigned to:</b> {ticket.assignee || "Not assigned yet"}</small>
+        <small><b>Created:</b> {fmtDate(ticket.created)}</small>
+        <small><b>Last updated:</b> {fmtDate(ticket.updated)}</small>
+        {ticket.resolved && <small><b>Resolved:</b> {fmtDate(ticket.resolved)}</small>}
+      </div>
+      <strong>Description</strong>
+      <p style={ui.pre}>{ticket.description || "No description was provided."}</p>
+      <div style={{ marginTop: 14 }}><strong>Updates from the support team ({comments.length})</strong></div>
+      {ticket.comments_error && <p style={ui.muted}>Comments could not be loaded: {ticket.comments_error}</p>}
+      {!ticket.comments_error && comments.length === 0 && <p style={ui.muted}>No comments yet. The support team has not replied.</p>}
+      {comments.map(comment => (
+        <div key={comment.id} style={{ borderLeft: "3px solid rgba(128,128,128,.45)", paddingLeft: 10, marginTop: 10 }}>
+          <div><strong>{comment.author}</strong> <small style={ui.muted}>{comment.from_support ? "Support team" : "You"} · {fmtDate(comment.created)}</small></div>
+          <p style={ui.pre}>{comment.body}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function AssistantContent({ payload }) {
   const [ticketSummary, setTicketSummary] = useState(payload?.ticket_preview?.summary || "");
   const [ticketDescription, setTicketDescription] = useState(payload?.ticket_preview?.description || "");
@@ -105,8 +181,6 @@ function AssistantContent({ payload }) {
           <strong>Jira ticket created successfully</strong>
           <p>Ticket ID: {payload.ticket.id}</p>
           <p>Ticket key: {payload.ticket.key}</p>
-          {payload.ticket.url && <a href={payload.ticket.url} target="_blank" rel="noreferrer">Open Jira ticket {payload.ticket.key}</a>}
-          {payload.ticket.key && <button type="button" onClick={() => payload.onCheckStatus?.(payload.ticket.key)}>Check current status</button>}
         </div>
       )}
       {payload?.type === "ticket_status" && (
@@ -134,7 +208,6 @@ function AssistantContent({ payload }) {
 }
 
 export default function App() {
-  const [email, setEmail] = useState("");
   const [jiraStatus, setJiraStatus] = useState({connected:false, site_name:null});
   const [input, setInput] = useState("");
   const [intent, setIntent] = useState("knowledge");
@@ -189,37 +262,42 @@ export default function App() {
     await callChat({ message, intent, confirm_ticket: null });
   }
 
-  async function callChat({ message, intent: requestIntent = "knowledge", confirm_ticket = null, ticket_description_override = null, ticket_fields = null }) {
+  async function callChat({ message, intent: requestIntent = "knowledge", confirm_ticket = null, ticket_description_override = null, ticket_fields = null, replaceTicketReview = false }) {
     setBusy(true);
     setApiError("");
     try {
       const response = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversation_id: conversationId, message, intent: requestIntent,
-          confirm_ticket, ticket_description_override, ticket_fields,
-          ...(email.trim() ? { employee_email: email.trim() } : {}) })
+          confirm_ticket, ticket_description_override, ticket_fields })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || data.message || `Request failed (${response.status})`);
       const payload = { ...data };
       if (data.type === "ticket_confirmation") {
-        payload.onConfirm = (fields) => callChat({ message: "Confirm Jira ticket creation", confirm_ticket: true, ticket_fields: fields });
-        payload.onCancel = () => callChat({ message: "Cancel Jira ticket creation", confirm_ticket: false });
+        payload.onConfirm = (fields) => callChat({ message: "Confirm Jira ticket creation", confirm_ticket: true, ticket_fields: fields, replaceTicketReview: true });
+        payload.onCancel = () => callChat({ message: "Cancel Jira ticket creation", confirm_ticket: false, replaceTicketReview: true });
       }
       if (data.type === "ticket_created") {
         payload.onCheckStatus = (key) => callChat({ message: `Check Jira ticket status for ${key}`, intent: "ticket_status" });
       }
-      setMessages(prev => [...prev, { role: "assistant", payload }]);
+      setMessages(prev => {
+        const createdMessage = { role: "assistant", payload };
+        if (replaceTicketReview && ["ticket_created", "ticket_cancelled"].includes(data.type)) {
+          const next = [...prev];
+          const reviewIndex = next.findLastIndex(item => item.role === "assistant" && item.payload?.type === "ticket_confirmation");
+          if (reviewIndex >= 0) next[reviewIndex] = createdMessage;
+          else next.push(createdMessage);
+          return next;
+        }
+        return [...prev, createdMessage];
+      });
     } catch (error) {
       setApiError(error.message);
       setMessages(prev => [...prev, { role: "assistant", payload: { type: "error", message: `Request failed: ${error.message}` } }]);
     } finally { setBusy(false); }
     }
 
-  async function continueTicketWithEmail() {
-    if (!email.trim()) { setApiError("Please enter your employee email first."); return; }
-    await callChat({ message: "Continue ticket preview", confirm_ticket: null });
-  }
 
   function startNewChat() {
     setConversationId(newConversationId());
@@ -287,10 +365,6 @@ export default function App() {
           )}
         </section>
         <footer className="composer-wrap">
-          <div className="employee-email-entry">
-            <label htmlFor="employee-email">Employee email (required for ticket creation and email-based status lookup)</label>
-            <input id="employee-email" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@company.com" />
-          </div>
           {apiError && <div className="error-banner"><CircleAlert size={15} /> {apiError}</div>}
           <form className="composer" onSubmit={sendMessage}>
             <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => {
