@@ -50,7 +50,6 @@ class IntentDecision(BaseModel):
         default=None, description="Short summary if the user wants a ticket."
     )
 
-
 INTENT_PROMPT = """Classify the employee's latest message.
 Choose exactly one intent:
 - knowledge: asks a question about HR, IT, payroll, onboarding, or company policy.
@@ -64,7 +63,6 @@ Message: {message}
 """
 
 intent_chain = llm.with_structured_output(IntentDecision)
-
 
 # In-memory conversation state is suitable for a single-process demo only.
 # Use Redis or a database for multi-worker / production deployment.
@@ -91,7 +89,6 @@ def _ticket_preview(conversation_id: str, pending: dict) -> dict:
             "No ticket has been created yet."
         ),
     }
-
 
 def handle_employee_message(
     conversation_id: str,
