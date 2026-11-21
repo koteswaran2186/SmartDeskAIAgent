@@ -7,7 +7,7 @@ import {
 const INTENTS = [
   { value: "knowledge", label: "Knowledge base", hint: "Ask HR / IT / payroll / onboarding questions" },
   { value: "create_ticket", label: "Create ticket", hint: "Prepare a Jira ticket preview" },
-  { value: "ticket_status", label: "Ticket status", hint: "Check a Jira key or list your tickets by employee email" },
+  { value: "ticket_status", label: "Ticket search / status", hint: "Search by issue description, Jira key, or employee email" },
   { value: "other", label: "Other / clarification", hint: "Test the clarification route" }
 ];
 
@@ -58,16 +58,28 @@ const ui = {
   grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "6px 16px", margin: "10px 0" }
 };
 
-function statusColors(category) {
-  if (category === "Done") return { background: "rgba(34,160,90,.18)", color: "#22a05a" };
-  if (category === "In Progress") return { background: "rgba(50,120,230,.18)", color: "#3a7be0" };
+function getStatusLabel(status, category) {
+  const raw = String(status || "").trim();
+  const normalized = raw.toLowerCase().replace(/[ _]+/g, "-");
+  const categoryName = String(category || "").toLowerCase();
+  if (categoryName === "done" || ["done", "closed", "resolved", "complete", "completed"].includes(normalized)) return "Done";
+  if (normalized.includes("review")) return "In-Review";
+  if (categoryName === "in progress" || categoryName === "indeterminate" ||
+      normalized.includes("progress") || normalized.includes("development") || normalized === "doing") return "In-Progress";
+  return raw || "Unknown";
+}
+
+function statusColors(category, status) {
+  const label = getStatusLabel(status, category);
+  if (label === "Done") return { background: "rgba(34,160,90,.18)", color: "#22a05a" };
+  if (label === "In-Progress" || label === "In-Review") return { background: "rgba(50,120,230,.18)", color: "#3a7be0" };
   return { background: "rgba(128,128,128,.22)", color: "inherit" };
 }
 
 function StatusBadge({ status, category }) {
   return (
-    <span className="ticket-status-badge" style={{ ...statusColors(category), padding: "2px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600 }}>
-      {status || "Unknown"}
+    <span className="ticket-status-badge" style={{ ...statusColors(category, status), padding: "2px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600 }}>
+      {getStatusLabel(status, category)}
     </span>
   );
 }
@@ -82,7 +94,7 @@ function TicketSelection({ tickets, onView }) {
             {onView && <button type="button" onClick={() => onView(ticket.key)}>View details</button>}
           </div>
           <p>{ticket.summary || "(No summary)"}</p>
-          <small>Priority: {ticket.priority || "Not set"} · Updated: {fmtDate(ticket.updated)}</small>
+          <small>Priority: {ticket.priority || "Not set"} · Created: {fmtDate(ticket.created)} · Updated: {fmtDate(ticket.updated)}</small>
         </div>
       ))}
     </div>
@@ -96,8 +108,6 @@ function TicketDetails({ ticket, onRefresh }) {
       <div style={ui.row}>
         <div><strong>{ticket.key}</strong> <StatusBadge status={ticket.status} category={ticket.status_category} /></div>
         <div style={{ display: "flex", gap: 8 }}>
-          {onRefresh && <button type="button" onClick={() => onRefresh(ticket.key)}>Refresh status</button>}
-          {ticket.url && <a href={ticket.url} target="_blank" rel="noreferrer">Open in Jira</a>}
         </div>
       </div>
       <h4 style={{ margin: "10px 0 0" }}>{ticket.summary || "(No summary)"}</h4>
@@ -124,7 +134,31 @@ function TicketDetails({ ticket, onRefresh }) {
   );
 }
 
+function TicketKeyLookup({ onLookup }) {
+  const [ticketKey, setTicketKey] = useState("");
+  const [error, setError] = useState("");
+  function submit(event) {
+    event.preventDefault();
+    const key = ticketKey.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]+-\d+$/.test(key)) {
+      setError("Enter a valid Jira ticket key, for example SD-123.");
+      return;
+    }
+    setError("");
+    onLookup?.(key);
+  }
+  return (
+    <form onSubmit={submit} style={{ ...ui.card, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <label htmlFor="jira-ticket-key"><strong>Check a ticket by ticket key</strong></label>
+      <input id="jira-ticket-key" value={ticketKey} onChange={event => setTicketKey(event.target.value)} placeholder="e.g. SD-123" aria-label="Jira ticket key" />
+      <button type="submit" disabled={!ticketKey.trim()}>View status</button>
+      {error && <small role="alert" style={{ color: "#c0392b", width: "100%" }}>{error}</small>}
+    </form>
+  );
+}
+
 function AssistantContent({ payload }) {
+  const [selectedTicket, setSelectedTicket] = useState(null);
   const [ticketSummary, setTicketSummary] = useState(payload?.ticket_preview?.summary || "");
   const [ticketDescription, setTicketDescription] = useState(payload?.ticket_preview?.description || "");
   const [employeeId, setEmployeeId] = useState(payload?.ticket_preview?.employee_id || "");
@@ -176,33 +210,75 @@ function AssistantContent({ payload }) {
           <small>No Jira issue is created until you select Confirm.</small>
         </div>
       )}
+      {payload?.type === "duplicate_ticket_found" && payload?.duplicate_ticket && (
+        <div className="ticket-created-result duplicate-ticket-result">
+          <strong>Existing Jira ticket found — no new ticket created</strong>
+          <p>{payload.message}</p>
+          <p>Existing ticket: <strong>{payload.duplicate_ticket.key}</strong></p>
+          <p>Status: <StatusBadge status={payload.duplicate_ticket.status} category={payload.duplicate_ticket.status_category} /></p>
+          {payload.duplicate_ticket.summary && <p>Summary: {payload.duplicate_ticket.summary}</p>}
+          {payload.duplicate_ticket.assignee && <p>Assignee: {payload.duplicate_ticket.assignee}</p>}
+          {payload.duplicate_ticket.url && <a href={payload.duplicate_ticket.url} target="_blank" rel="noreferrer">Open existing ticket in Jira</a>}
+        </div>
+      )}
       {payload?.type === "ticket_created" && payload?.ticket && (
         <div className="ticket-created-result">
           <strong>Jira ticket created successfully</strong>
           <p>Ticket ID: {payload.ticket.id}</p>
-          <p>Ticket key: {payload.ticket.key}</p>
-        </div>
-      )}
-      {payload?.type === "ticket_status" && (
-        <div className="ticket-status-results">
-          <strong>Jira ticket status</strong>
-          <p>{payload.message}</p>
-          {Array.isArray(payload.tickets) && payload.tickets.length > 0 && (
-            <div className="ticket-status-list">
-              {payload.tickets.map(ticket => (
-                <div className="ticket-status-item" key={ticket.key || ticket.id}>
-                  <div><strong>{ticket.key}</strong> <span className="ticket-status-badge">{ticket.status}</span></div>
-                  <p>{ticket.summary || "(No summary)"}</p>
-                  <small>Priority: {ticket.priority || "Not set"} · Updated: {ticket.updated ? new Date(ticket.updated).toLocaleString() : "Not available"}</small>
-                  {ticket.url && <a href={ticket.url} target="_blank" rel="noreferrer">Open in Jira</a>}
-                </div>
-              ))}
-            </div>
+          <p>Ticket key: <strong>{payload.ticket.key}</strong></p>
+          <p>Status: <StatusBadge status={payload.ticket.status || "Created"} category={payload.ticket.status_category} /></p>
+          {payload.onCheckStatus && (
+            <button type="button" onClick={() => payload.onCheckStatus(payload.ticket.key)}>Check latest Jira status</button>
+          )}
+          {payload.ticket.url && (
+            <a href={payload.ticket.url} target="_blank" rel="noreferrer">Open in Jira</a>
           )}
         </div>
       )}
+      
+      {payload?.type === "ticket_status" && (
+        <div className="ticket-status-results">
+          <strong>Jira Ticket Status</strong>
+          <p>{payload.message}</p>
+          {payload.onLookupTicket && <TicketKeyLookup onLookup={payload.onLookupTicket} />}
+
+          {Array.isArray(payload.tickets) &&
+            payload.tickets.length > 0 && (
+              <TicketSelection
+                tickets={payload.tickets}
+                onView={(key) => {
+                  if (payload.onViewTicket) {
+                    payload.onViewTicket(key);
+                  }
+                }}
+              />
+            )}
+        </div>
+      )}
+
+      {payload?.type === "ticket_details" && payload.ticket && (
+        <div className="ticket-details-results">
+          <strong>Ticket Details</strong>
+
+          <TicketDetails
+            ticket={payload.ticket}
+            onRefresh={payload.onRefreshTicket}
+          />
+        </div>
+      )}
+      {payload?.type === "jira_not_connected" && (
+        <div className="notice jira-connect-prompt">
+          <p><Activity size={16} /> {payload.message}</p>
+          <button type="button" onClick={() => payload.onConnectJira?.()}>Connect Jira</button>
+        </div>
+      )}
       {payload?.type === "ticket_status_error" && <div className="notice"><Activity size={16} /> {payload.message}</div>}
-      {payload?.type === "request_email" && <div className="notice">{payload.message}</div>}
+      {payload?.type === "request_email" && (
+        <div className="notice">
+          <p>{payload.message}</p>
+          {payload.onLookupTicket && <TicketKeyLookup onLookup={payload.onLookupTicket} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -276,14 +352,40 @@ export default function App() {
       const payload = { ...data };
       if (data.type === "ticket_confirmation") {
         payload.onConfirm = (fields) => callChat({ message: "Confirm Jira ticket creation", confirm_ticket: true, ticket_fields: fields, replaceTicketReview: true });
-        payload.onCancel = () => callChat({ message: "Cancel Jira ticket creation", confirm_ticket: false, replaceTicketReview: true });
+        payload.onCancel = () => {
+          // Remove the review card immediately so it cannot remain actionable
+          // while the cancellation request is being processed.
+          setMessages(prev => {
+            let reviewIndex = -1;
+            for (let i = prev.length - 1; i >= 0; i--) {
+              if (prev[i].role === "assistant" && prev[i].payload?.type === "ticket_confirmation") {
+                reviewIndex = i;
+                break;
+              }
+            }
+            return reviewIndex < 0 ? prev : prev.filter((_, index) => index !== reviewIndex);
+          });
+          callChat({ message: "Cancel Jira ticket creation", confirm_ticket: false });
+        };
+      }
+      if (data.type === "jira_not_connected") {
+        payload.onConnectJira = () => { window.location.href = "/api/jira/login"; };
       }
       if (data.type === "ticket_created") {
-        payload.onCheckStatus = (key) => callChat({ message: `Check Jira ticket status for ${key}`, intent: "ticket_status" });
+        payload.onCheckStatus = (key) => callChat({ message: `Check Jira ticket status for ${key}`, intent: "ticket_status"});
+      }
+      if (data.type === "ticket_status" || data.type === "ticket_details" || data.type === "request_email") {
+        payload.onLookupTicket = (key) => callChat({ message: `Show latest Jira ticket status and details for ${key}`, intent: "ticket_status" });
+      }
+      if (data.type === "ticket_status") {
+        payload.onViewTicket = (key) => callChat({ message: `Show complete details and support team comments for ${key}`, intent: "ticket_status" });
+      }
+      if (data.type === "ticket_details") {
+        payload.onRefreshTicket = (key) => callChat({message: `Refresh Jira ticket status and comments for ${key}`, intent: "ticket_status" });
       }
       setMessages(prev => {
         const createdMessage = { role: "assistant", payload };
-        if (replaceTicketReview && ["ticket_created", "ticket_cancelled"].includes(data.type)) {
+        if (replaceTicketReview && ["ticket_created", "duplicate_ticket_found", "ticket_cancelled"].includes(data.type)) {
           const next = [...prev];
           const reviewIndex = next.findLastIndex(item => item.role === "assistant" && item.payload?.type === "ticket_confirmation");
           if (reviewIndex >= 0) next[reviewIndex] = createdMessage;
@@ -292,12 +394,11 @@ export default function App() {
         }
         return [...prev, createdMessage];
       });
-    } catch (error) {
+    }catch (error) {
       setApiError(error.message);
       setMessages(prev => [...prev, { role: "assistant", payload: { type: "error", message: `Request failed: ${error.message}` } }]);
     } finally { setBusy(false); }
-    }
-
+  }
 
   function startNewChat() {
     setConversationId(newConversationId());
@@ -311,7 +412,7 @@ export default function App() {
     : intent === "create_ticket"
       ? ["My laptop is not starting", "VPN is not connecting"]
       : intent === "ticket_status"
-        ? ["Show my open tickets", "What is the status of my support request?"]
+        ? ["Is there a Jira ticket for VPN not connecting?", "List all tickets for employee@example.com", "Show my open tickets"]
         : ["Hello", "I need help"];
   return (
     <div className="app-shell">

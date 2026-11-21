@@ -1,5 +1,6 @@
 """LangGraph orchestration: grounded RAG first, Jira only after confirmation."""
 from __future__ import annotations
+import re
 from threading import RLock
 from typing import Any, Literal, TypedDict
 from pydantic import BaseModel, Field
@@ -7,7 +8,8 @@ from langgraph.graph import END, START, StateGraph
 from langchain_core.prompts import ChatPromptTemplate
 from backend.config import llm, logger
 from backend.rag import ask_knowledge_base
-from backend.jira_service import create_ticket, get_ticket_status, get_employee_tickets
+from backend.jira_service import create_ticket, get_employee_tickets, get_ticket_status, search_tickets_by_query
+from backend.tools import build_jira_ticket_status_tool
 
 
 Intent = Literal["knowledge", "create_ticket", "ticket_status", "other"]
@@ -70,7 +72,7 @@ def _preview_payload(conversation_id: str, pending: dict) -> dict:
             "employee_id": pending.get("employee_id", ""), "labels": pending.get("labels", []),
             "original_query": pending.get("original_query", ""),
         },
-        "message": "Please review the ticket details. No Jira ticket has been created. Select Confirm to create it or Cancel to discard the request.",
+        "message": "Please preview the ticket details. No Jira ticket has been created. Select Confirm to create it or Cancel to discard the request.",
     }
 
 
@@ -91,6 +93,65 @@ def _prepare_ticket(conversation_id: str, message: str, employee_email: str | No
         _PENDING[conversation_id] = pending
     return _preview_payload(conversation_id, pending)
 
+
+
+class DuplicateTicketDecision(BaseModel):
+    is_duplicate: bool = Field(description="True only when an existing ticket reports the same underlying issue, not merely the same broad category.")
+    matching_ticket_key: str | None = Field(default=None, description="Existing Jira issue key that best matches, or null.")
+    reason: str = Field(description="Brief explanation of the overlap or why the issues differ.")
+
+DUPLICATE_CHECK_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", """You are checking whether a proposed employee support ticket duplicates an existing Jira ticket.
+Compare the underlying problem, affected service/device, symptoms and context. Treat paraphrases and reordered wording as potential duplicates.
+Do NOT call tickets duplicates just because they share generic words (for example 'VPN', 'laptop', 'access') if the actual problem differs.
+Only select a matching ticket when the evidence strongly indicates the same unresolved issue. Prefer an existing Open, To Do, In Progress, Reopened or Waiting status over a resolved/closed issue.
+If none is a strong match, set is_duplicate=false and matching_ticket_key=null. Never invent ticket keys."""),
+    ("human", """Proposed ticket:
+Summary: {summary}
+Description: {description}
+
+Existing Jira tickets (JSON):
+{candidates}"""),
+])
+duplicate_check_chain = DUPLICATE_CHECK_PROMPT | llm.with_structured_output(DuplicateTicketDecision)
+
+
+def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
+    """Use Jira's employee-email search plus exact/LLM similarity checks before creation."""
+    candidates = get_employee_tickets(session, pending["employee_email"], max_results=50)
+    if not candidates:
+        return None
+
+    def normalize(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", (value or "").casefold()).strip()
+
+    proposed_summary = normalize(pending.get("summary", ""))
+    proposed_description = normalize(pending.get("description", ""))
+
+    # Deterministic exact-summary match first; no LLM needed for an obvious duplicate.
+    for candidate in candidates:
+        if proposed_summary and proposed_summary == normalize(candidate.get("summary", "")):
+            return {**candidate, "duplicate_reason": "The existing Jira ticket has the same normalized summary."}
+
+    # Keep the prompt compact and provide only factual fields returned by Jira.
+    compact = [{
+        "key": item.get("key"), "summary": item.get("summary"),
+        "description": (item.get("description") or "")[:1200],
+        "status": item.get("status"), "updated": item.get("updated"),
+    } for item in candidates]
+    decision = duplicate_check_chain.invoke({
+        "summary": pending.get("summary", ""),
+        "description": pending.get("description", ""),
+        "candidates": str(compact),
+    })
+    if not decision.is_duplicate or not decision.matching_ticket_key:
+        return None
+    match = next((item for item in candidates if item.get("key", "").casefold() == decision.matching_ticket_key.casefold()), None)
+    if not match:
+        # Fail closed: never display an LLM-invented or unverified issue key.
+        logger.warning("LLM duplicate check returned an unknown Jira key: %s", decision.matching_ticket_key)
+        return None
+    return {**match, "duplicate_reason": decision.reason}
 
 def _confirmation_node(state: SmartDeskState) -> dict:
     conversation_id = state["conversation_id"]
@@ -136,12 +197,51 @@ def _confirmation_node(state: SmartDeskState) -> dict:
         # Reserve the pending record while the network request is in progress to avoid double submissions.
         pending["creating"] = True
     try:
+        # Duplicate guard runs after explicit user confirmation and immediately
+        # before Jira create. A match blocks creation and returns the real issue key.
+        duplicate = _find_duplicate_ticket(state.get("jira_session"), pending)
+        if duplicate:
+            existing_key = duplicate.get("key")
+            site_url = (state.get("jira_session") or {}).get("site_url", "").rstrip("/")
+            duplicate_payload = {
+                "type": "duplicate_ticket_found",
+                "requires_confirmation": False,
+                "duplicate_ticket": duplicate,
+                "message": (
+                    f"A similar support ticket already exists: {existing_key} "
+                    f"({duplicate.get('status', 'Unknown')}). I did not create another ticket. "
+                    "Please review the existing Jira issue before raising a new one."
+                ),
+            }
+            if site_url and existing_key:
+                duplicate_payload["duplicate_ticket"]["url"] = f"{site_url}/browse/{existing_key}"
+            with _TICKET_LOCK:
+                _PENDING.pop(conversation_id, None)
+                _COMPLETED[conversation_id] = duplicate_payload
+            return {"response": duplicate_payload}
+
         ticket = create_ticket(
             state.get("jira_session"), summary=pending["summary"],
             description=pending["description"], employee_id=pending["employee_id"],
             employee_email=pending["employee_email"],
             priority=pending.get("priority", "Medium"), labels=pending.get("labels", []),
         )
+        # Read the real Jira workflow status after creation. This is best-effort:
+        # a status-read failure must not turn a successfully created issue into
+        # a reported creation failure (which could encourage a duplicate retry).
+        if ticket.get("key"):
+            try:
+                latest = get_ticket_status(state.get("jira_session"), ticket["key"])
+                for field in ("status", "status_category", "summary", "priority", "assignee", "created", "updated"):
+                    if latest.get(field) is not None:
+                        ticket[field] = latest[field]
+            except Exception as status_exc:
+                logger.warning(
+                    "Ticket %s was created, but its initial status could not be retrieved: %s",
+                    ticket["key"], status_exc,
+                )
+                ticket["status"] = "Created — status refresh unavailable"
+                ticket["status_category"] = None
         response = {
             "type": "ticket_created", "requires_confirmation": False, "ticket": ticket,
             "message": f"Your Jira support ticket {ticket.get('key')} has been created successfully.",
@@ -184,29 +284,112 @@ def explicit_ticket_node(state: SmartDeskState) -> dict:
     # Explicit user request to create/report an issue also requires preview + confirmation.
     return {"response": _prepare_ticket(state["conversation_id"], state["message"], state.get("employee_email"))}
 
+def _ticket_search_query(message: str) -> str:
+    """Remove common ticket-search phrasing and retain the issue description."""
+    query = (message or "").strip()
+    patterns = [
+        r"^\s*(?:is there|are there|if there is)\s+(?:any\s+)?(?:a\s+)?(?:jira\s+)?tickets?\s+(?:created|raised|logged)\s+(?:for|about|on)\s+",
+        r"^\s*(?:is there|are there|if there is)\s+(?:a\s+)?jira\s+(?:ticket\s+)?(?:created|raised|logged)\s+(?:for|about|on)\s+",
+        r"^\s*(?:has|have)\s+(?:a\s+)?jira\s+(?:ticket\s+)?been\s+(?:created|raised|logged)\s+(?:for|about|on)\s+",
+        r"^\s*(?:has|have)\s+(?:a\s+)?(?:jira\s+)?ticket\s+been\s+(?:created|raised|logged)\s+(?:for|about|on)\s+",
+        r"^\s*(?:check|find|search)\s+(?:if\s+)?(?:a\s+)?(?:jira\s+)?ticket\s+(?:exists\s+)?(?:for|about|on)?\s*",
+        r"^\s*(?:search jira for|find jira tickets? for|show (?:all )?tickets? related to|(?:show|list) (?:all )?tickets? for|tickets? for)\s+",
+        r"^\s*(?:is there|are there)\s+(?:an?\s+)?existing\s+(?:jira\s+)?ticket\s+(?:for|about|on)\s+",
+    ]
+    for pattern in patterns:
+        updated = re.sub(pattern, "", query, flags=re.IGNORECASE)
+        if updated != query:
+            query = updated
+            break
+    query = re.sub(r"[?!.]+$", "", query).strip().strip('"\' ')
+    return query
+
 
 def ticket_status_node(state: SmartDeskState) -> dict:
+    """Look up a Jira key, list an employee's tickets, or search by issue text."""
     session = state.get("jira_session")
     if not session:
-        return {"response": {"type": "ticket_status_error", "message": "Jira is not connected. Select Connect Jira before checking ticket status."}}
+        return {
+            "response": {
+                "type": "jira_not_connected",
+                "message": (
+                    "Jira is not connected. Please click Connect Jira to authorize your Jira account. "
+                    "After connecting, submit your ticket search again to retrieve ticket details."
+                ),
+            }
+        }
+
     message = state.get("message", "")
-    import re
     key_match = re.search(r"\b([A-Z][A-Z0-9]+-\d+)\b", message.upper())
+
+    # A follow-up may refer to the ticket created earlier in this conversation.
+    if not key_match and re.search(r"\b(status|details|updates|refresh|progress)\b|what is its|how is it", message, re.IGNORECASE):
+        previous_result = _COMPLETED.get(state.get("conversation_id", ""), {})
+        previous_ticket = previous_result.get("ticket", {}) if previous_result.get("type") == "ticket_created" else {}
+        previous_key = previous_ticket.get("key")
+        if previous_key:
+            key_match = re.match(r"(.*)", previous_key)
+
     try:
         if key_match:
-            ticket = get_ticket_status(session, key_match.group(1))
-            return {"response": {"type": "ticket_status", "lookup": "ticket_key", "tickets": [ticket],
-                                  "message": f"Current status of {ticket['key']}: {ticket['status']}."}}
+            issue_key = key_match.group(1)
+            status_tool = build_jira_ticket_status_tool(session)
+            ticket = status_tool.invoke({"issue_key": issue_key})
+            return {
+                "response": {
+                    "type": "ticket_details",
+                    "ticket": ticket,
+                    "message": f"Here are the latest details and support-team updates for {ticket['key']}." 
+                }
+            }
+
         email = state.get("employee_email")
         if not email:
             email_match = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", message, re.IGNORECASE)
             email = email_match.group(0).strip().lower() if email_match else None
-        if not email:
-            return {"response": {"type": "request_email", "message": "To find tickets by employee, type your work email address in the chat, or include a ticket key such as SD-123."}}
-        tickets = get_employee_tickets(session, email)
-        return {"response": {"type": "ticket_status", "lookup": "employee_email", "tickets": tickets,
-                              "message": (f"Found {len(tickets)} Jira ticket(s) for {email}." if tickets
-                                          else f"No Jira tickets were found for {email}.")}}
+
+        if email:
+            # Return the full historical result set (up to the Jira search safety cap).
+            tickets = get_employee_tickets(session, email, max_results=1000)
+            return {
+                "response": {
+                    "type": "ticket_status",
+                    "lookup": "employee_email",
+                    "employee_email": email,
+                    "tickets": tickets,
+                    "message": (
+                        f"Found {len(tickets)} Jira ticket(s) associated with {email}. "
+                        "Tickets are ordered by creation date, newest first."
+                        if tickets else f"No Jira tickets were found for {email}."
+                    ),
+                }
+            }
+
+        query = _ticket_search_query(message)
+        if not query or len(query) < 3:
+            return {
+                "response": {
+                    "type": "request_email",
+                    "message": (
+                        "Please provide an employee email address to list that employee's tickets, "
+                        "a Jira key such as SD-123, or a few words describing the issue to search Jira."
+                    ),
+                }
+            }
+
+        tickets = search_tickets_by_query(session, query, max_results=100)
+        return {
+            "response": {
+                "type": "ticket_status",
+                "lookup": "query",
+                "search_query": query,
+                "tickets": tickets,
+                "message": (
+                    f"Found {len(tickets)} Jira ticket(s) matching '{query}'."
+                    if tickets else f"I couldn't find any Jira tickets matching '{query}'."
+                ),
+            }
+        }
     except Exception as exc:
         logger.exception("Jira ticket-status lookup failed")
         return {"response": {"type": "ticket_status_error", "message": str(exc)}}
@@ -221,6 +404,33 @@ def route_by_intent(state: SmartDeskState) -> str:
     # though confirm_ticket remains None. Never rerun RAG for that follow-up.
     if state.get("confirm_ticket") is not None or state.get("conversation_id") in _PENDING:
         return "confirmation"
+
+    message = (state.get("message") or "").casefold()
+    ticket_lookup_phrases = (
+        "jira ticket", "jira issue", "existing ticket", "existing jira",
+        "ticket status", "show my tickets", "list my tickets", "show tickets",
+        "list tickets", "find tickets", "search jira", "ticket created",
+        "tickets created", "ticket raised", "tickets raised", "is there a jira",
+        "jira created for", "was this issue logged", "was a ticket created",
+        "tickets for", "ticket for employee", "employee tickets",
+        "does a ticket exist", "is there a ticket", "check if ticket",
+        "list all tickets", "show all tickets",
+    )
+    jira_lookup_language = (
+        "jira" in message and any(word in message for word in
+        ("created", "exists", "ticket", "issue", "search", "find", "show", "list", "raised"))
+    )
+    email_only = bool(re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", message.strip()))
+    email_ticket_request = (
+        bool(re.search(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", message))
+        and any(word in message for word in ("ticket", "jira", "list", "show", "raised", "created"))
+    )
+    if state.get("intent") == "knowledge" and (
+        any(phrase in message for phrase in ticket_lookup_phrases)
+        or jira_lookup_language or email_only or email_ticket_request
+    ):
+        return "ticket_status"
+
     return {"knowledge": "knowledge", "create_ticket": "explicit_ticket", "ticket_status": "ticket_status"}.get(state.get("intent", "knowledge"), "other")
 
 

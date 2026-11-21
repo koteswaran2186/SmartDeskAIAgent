@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 
 from backend.config import get_logger
 from backend.rag import ask_knowledge_base
-from backend.jira_service import get_employee_tickets
+from backend.jira_service import get_employee_tickets, get_ticket_details
 
 logger = get_logger("backend.tools")
 
@@ -36,4 +36,18 @@ def lookup_employee_tickets(employee_email: str) -> str:
     )
 
 
-__all__ = ["search_employee_knowledge", "lookup_employee_tickets"]
+def build_jira_ticket_status_tool(session: dict):
+    """Build a Jira status/details tool bound to the authenticated user session.
+
+    The OAuth session is deliberately captured server-side rather than exposed
+    as a model/tool argument. The agent only supplies the Jira issue key.
+    """
+    @tool("get_jira_ticket_status")
+    def get_jira_ticket_status(issue_key: str) -> dict:
+        """Get the latest Jira ticket status, assignee, priority, dates, description and comments by issue key (for example SD-123)."""
+        return get_ticket_details(session, issue_key)
+
+    return get_jira_ticket_status
+
+
+__all__ = ["search_employee_knowledge", "lookup_employee_tickets", "build_jira_ticket_status_tool"]

@@ -169,6 +169,7 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
         "id": issue.get("id"),
         "key": key,
         "summary": fields.get("summary"),
+        "description": _extract_adf_text(fields.get("description")),
         "status": status.get("name", "Unknown"),
         "status_category": (status.get("statusCategory") or {}).get("name"),
         "priority": priority.get("name"),
@@ -190,7 +191,7 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     url = (f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
            f"/rest/api/3/issue/{issue_key}")
     response = requests.get(
-        url, params={"fields": "summary,status,priority,issuetype,assignee,created,updated"},
+        url, params={"fields": "summary,description,status,priority,issuetype,assignee,created,updated"},
         headers=_jira_headers(session), timeout=30,
     )
     if response.status_code == 404:
@@ -200,26 +201,223 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     return _format_issue(response.json(), session.get("site_url", ""))
 
 
-def get_employee_tickets(session: dict, employee_email: str, max_results: int = 25) -> list[dict[str, Any]]:
-    """Find Jira issues whose required Employee Email field matches the employee."""
+def _extract_adf_text(value: Any) -> str:
+    """Convert Jira Atlassian Document Format into readable text."""
+    if isinstance(value, str):
+        return value
+
+    if isinstance(value, list):
+        return "\n".join(
+            text for item in value
+            if (text := _extract_adf_text(item))
+        )
+
+    if isinstance(value, dict):
+        parts = []
+
+        if value.get("type") == "text":
+            return value.get("text", "")
+
+        for child in value.get("content", []):
+            text = _extract_adf_text(child)
+            if text:
+                parts.append(text)
+
+        return "\n".join(parts)
+
+    return ""
+
+
+def get_ticket_details(
+    session: dict,
+    issue_key: str
+) -> dict[str, Any]:
+    """Retrieve complete Jira ticket details and support-team comments."""
+
     if not session:
-        raise PermissionError("Jira is not connected. Select Connect Jira and authorize your account first.")
+        raise PermissionError("Jira is not connected.")
+
+    issue_key = (issue_key or "").strip().upper()
+
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", issue_key):
+        raise ValueError("Enter a valid Jira ticket key, e.g. SD-123.")
+
+    base_url = (
+        f"https://api.atlassian.com/ex/jira/"
+        f"{session['cloud_id']}"
+    )
+
+    headers = _jira_headers(session)
+
+    # Retrieve ticket information.
+    issue_url = f"{base_url}/rest/api/3/issue/{issue_key}"
+
+    response = requests.get(
+        issue_url,
+        params={
+            "fields": (
+                "summary,description,status,priority,issuetype,"
+                "assignee,reporter,created,updated,resolutiondate,"
+                "labels"
+            )
+        },
+        headers=headers,
+        timeout=30,
+    )
+
+    if response.status_code == 404:
+        raise ValueError(
+            f"Ticket {issue_key} was not found or is not accessible."
+        )
+
+    if not response.ok:
+        raise RuntimeError(
+            f"Jira ticket retrieval failed: {response.text[:500]}"
+        )
+
+    issue = response.json()
+    fields = issue.get("fields", {}) or {}
+
+    ticket = _format_issue(issue, session.get("site_url", ""))
+
+    ticket["description"] = _extract_adf_text(
+        fields.get("description")
+    )
+
+    ticket["resolved"] = fields.get("resolutiondate")
+    ticket["labels"] = fields.get("labels", [])
+
+    reporter = fields.get("reporter") or {}
+    ticket["reporter"] = reporter.get("displayName")
+
+    # Retrieve comments separately.
+    comments_url = (
+        f"{base_url}/rest/api/3/issue/{issue_key}/comment"
+    )
+
+    comments_response = requests.get(
+        comments_url,
+        params={"maxResults": 100, "orderBy": "-created"},
+        headers=headers,
+        timeout=30,
+    )
+
+    comments = []
+
+    if comments_response.ok:
+        for comment in comments_response.json().get("comments", []):
+            author = comment.get("author") or {}
+
+            comments.append({
+                "id": comment.get("id"),
+                "author": author.get("displayName", "Unknown"),
+                "created": comment.get("created"),
+                "body": _extract_adf_text(comment.get("body")),
+                "from_support": (
+                    author.get("accountType") == "atlassian"
+                    or author.get("accountId") != reporter.get("accountId")
+                ),
+            })
+
+        ticket["comments_error"] = None
+    else:
+        ticket["comments_error"] = (
+            f"Unable to retrieve Jira comments: "
+            f"HTTP {comments_response.status_code}"
+        )
+
+    ticket["comments"] = comments
+
+    return ticket
+
+
+def _search_issues_by_jql(
+    session: dict,
+    jql: str,
+    *,
+    max_results: int = 100,
+) -> list[dict[str, Any]]:
+    """Search Jira Cloud using enhanced JQL pagination (nextPageToken)."""
+    if not session:
+        raise PermissionError(
+            "Jira is not connected. Select Connect Jira and authorize your account first."
+        )
+
+    url = (
+        f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
+        "/rest/api/3/search/jql"
+    )
+    page_size = 100
+    limit = max(1, min(int(max_results), 1000))
+    results: list[dict[str, Any]] = []
+    next_page_token: str | None = None
+
+    while len(results) < limit:
+        body: dict[str, Any] = {
+            "jql": jql,
+            "maxResults": min(page_size, limit - len(results)),
+            "fields": [
+                "summary", "description", "status", "priority", "issuetype",
+                "assignee", "created", "updated", "customfield_10044",
+            ],
+        }
+        if next_page_token:
+            body["nextPageToken"] = next_page_token
+
+        response = requests.post(
+            url, json=body, headers=_jira_headers(session), timeout=30
+        )
+        if not response.ok:
+            raise RuntimeError(
+                "Jira issue search failed. Confirm the connected account has Browse Projects "
+                f"permission and the JQL fields are searchable (HTTP {response.status_code}): "
+                f"{response.text[:500]}"
+            )
+
+        data = response.json()
+        page_issues = data.get("issues", []) or []
+        results.extend(
+            _format_issue(issue, session.get("site_url", ""))
+            for issue in page_issues
+        )
+        next_page_token = data.get("nextPageToken")
+        if data.get("isLast") is True or not next_page_token or not page_issues:
+            break
+
+    return results[:limit]
+
+
+def get_employee_tickets(
+    session: dict,
+    employee_email: str,
+    max_results: int = 1000,
+) -> list[dict[str, Any]]:
+    """Return the employee's historical Jira tickets, newest created first.
+
+    Jira enhanced search pages are followed until the result set is exhausted
+    or the safety cap (max_results, at most 1000) is reached.
+    """
     employee_email = (employee_email or "").strip().lower()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
         raise ValueError("A valid employee email address is required to search tickets.")
-    # customfield_10044 is the Employee Email field used by ticket creation.
-    jql = f'cf[10044] ~ "{employee_email}" ORDER BY updated DESC'
-    url = (f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
-           "/rest/api/3/search")
-    response = requests.get(
-        url, params={"jql": jql, "maxResults": max(1, min(max_results, 100)),
-                     "fields": "summary,status,priority,issuetype,assignee,created,updated"},
-        headers=_jira_headers(session), timeout=30,
-    )
-    if not response.ok:
-        raise RuntimeError(
-            "Jira employee-ticket search failed. Confirm the connected account has Browse Projects "
-            f"permission and that customfield_10044 is searchable (HTTP {response.status_code}): {response.text[:500]}"
-        )
-    data = response.json()
-    return [_format_issue(issue, session.get("site_url", "")) for issue in data.get("issues", [])]
+
+    # customfield_10044 is the Employee Email field populated by SmartDesk ticket creation.
+    escaped_email = employee_email.replace("\\", "\\\\").replace('"', '\\"')
+    jql = f'cf[10044] ~ "{escaped_email}" ORDER BY created DESC'
+    return _search_issues_by_jql(session, jql, max_results=max_results)
+
+
+def search_tickets_by_query(
+    session: dict,
+    query: str,
+    max_results: int = 100,
+) -> list[dict[str, Any]]:
+    """Find existing Jira issues whose indexed text matches a user's issue query."""
+    query = (query or "").strip()
+    if len(query) < 3:
+        raise ValueError("Please provide at least three characters describing the issue to search Jira.")
+    # Escape JQL string literals to prevent user text from changing the query structure.
+    escaped_query = query.replace("\\", "\\\\").replace('"', '\\"')
+    jql = f'text ~ "{escaped_query}" ORDER BY created DESC'
+    return _search_issues_by_jql(session, jql, max_results=max_results)
+

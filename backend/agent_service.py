@@ -1,4 +1,6 @@
 """Simple stateful employee-support agent: RAG, ticket creation, ticket status."""
+import re
+from threading import Lock
 from typing import Dict, Optional
 from pydantic import BaseModel, Field
 
@@ -6,6 +8,39 @@ from backend.config import llm, logger
 from backend.rag import ask_knowledge_base
 from backend.jira_service import create_ticket, get_employee_tickets
 
+# Demo-only in-memory session store.
+# Use Redis or a database for production and multi-worker deployments.
+EMPLOYEE_EMAILS: Dict[str, str] = {}
+SESSION_LOCK = Lock()
+
+
+def _extract_email(message: str) -> Optional[str]:
+    match = re.search(
+        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+        message
+    )
+    return match.group(0).lower() if match else None
+
+
+def _get_employee_email(
+    conversation_id: str,
+    employee_email: Optional[str],
+    message: str
+) -> Optional[str]:
+
+    email = (
+        employee_email
+        or _extract_email(message)
+    )
+
+    with SESSION_LOCK:
+        if email:
+            email = email.strip().lower()
+            EMPLOYEE_EMAILS[conversation_id] = email
+        else:
+            email = EMPLOYEE_EMAILS.get(conversation_id)
+
+    return email
 
 class IntentDecision(BaseModel):
     intent: str = Field(
@@ -70,7 +105,11 @@ def handle_employee_message(
         raise ValueError("conversation_id and message are required.")
 
     pending = PENDING_TICKETS.get(conversation_id)
-
+    employee_email = _get_employee_email(
+        conversation_id,
+        employee_email,
+        message
+    )
     # Continue an existing ticket workflow before classifying the new message.
     if pending:
         if confirm_ticket is True:
@@ -192,18 +231,28 @@ def handle_employee_message(
         if not employee_email:
             return {
                 "type": "request_email",
-                "message": "Please provide your employee email to look up your tickets.",
+                "message": (
+                    "Please provide your employee email "
+                    "to look up your support tickets."
+                ),
             }
         tickets = get_employee_tickets(employee_email)
+        if not tickets:
+            return {
+                "type": "ticket_status",
+                "tickets": [],
+                "message": (
+                    "I couldn't find any support tickets "
+                    "associated with your email address."
+                ),
+            }
+        
         return {
             "type": "ticket_status",
             "tickets": tickets,
-            "message": (
-                f"Found {len(tickets)} ticket(s)."
-                if tickets else "I couldn't find tickets associated with that email."
-            ),
+            "message": f"Found {len(tickets)} ticket(s).",
         }
-
+    
     return {
         "type": "clarification",
         "message": (
