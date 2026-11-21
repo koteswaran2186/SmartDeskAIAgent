@@ -127,7 +127,7 @@ def create_ticket(
                     "type": "paragraph",
                     "content": [{"type": "text", "text": line or " "}],
                 }
-                for line in "\\n".join(lines).splitlines()
+                for line in "\n".join(lines).splitlines()
             ],
         },
         "labels": normalized_labels,
@@ -175,6 +175,8 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
         "priority": priority.get("name"),
         "issue_type": issue_type.get("name"),
         "assignee": assignee.get("displayName") if assignee else None,
+        "reporter": (fields.get("reporter") or {}).get("displayName"),
+        "employee_email": fields.get("customfield_10044"),
         "created": fields.get("created"),
         "updated": fields.get("updated"),
         "url": f"{site_url.rstrip('/')}/browse/{key}" if key else None,
@@ -358,7 +360,7 @@ def _search_issues_by_jql(
             "maxResults": min(page_size, limit - len(results)),
             "fields": [
                 "summary", "description", "status", "priority", "issuetype",
-                "assignee", "created", "updated", "customfield_10044",
+                "assignee", "reporter", "created", "updated", "customfield_10044",
             ],
         }
         if next_page_token:
@@ -403,7 +405,13 @@ def get_employee_tickets(
 
     # customfield_10044 is the Employee Email field populated by SmartDesk ticket creation.
     escaped_email = employee_email.replace("\\", "\\\\").replace('"', '\\"')
-    jql = f'cf[10044] ~ "{escaped_email}" ORDER BY created DESC'
+    # SmartDesk-created issues store the address in customfield_10044 and in
+    # the description. Search both so older issues (or projects where the
+    # custom field was not populated/indexed) are still discoverable.
+    jql = (
+        f'(cf[10044] ~ "{escaped_email}" OR text ~ "{escaped_email}") '
+        "ORDER BY created DESC"
+    )
     return _search_issues_by_jql(session, jql, max_results=max_results)
 
 

@@ -132,29 +132,6 @@ function TicketDetails({ ticket, onRefresh }) {
   );
 }
 
-function TicketKeyLookup({ onLookup }) {
-  const [ticketKey, setTicketKey] = useState("");
-  const [error, setError] = useState("");
-  function submit(event) {
-    event.preventDefault();
-    const key = ticketKey.trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9]+-\d+$/.test(key)) {
-      setError("Enter a valid Jira ticket key, for example SD-123.");
-      return;
-    }
-    setError("");
-    onLookup?.(key);
-  }
-  return (
-    <form onSubmit={submit} style={{ ...ui.card, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      <label htmlFor="jira-ticket-key"><strong>Check a ticket by ticket key</strong></label>
-      <input id="jira-ticket-key" value={ticketKey} onChange={event => setTicketKey(event.target.value)} placeholder="e.g. SD-123" aria-label="Jira ticket key" />
-      <button type="submit" disabled={!ticketKey.trim()}>View status</button>
-      {error && <small role="alert" style={{ color: "#c0392b", width: "100%" }}>{error}</small>}
-    </form>
-  );
-}
-
 function AssistantContent({ payload }) {
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [ticketSummary, setTicketSummary] = useState(payload?.ticket_preview?.summary || "");
@@ -189,6 +166,15 @@ function AssistantContent({ payload }) {
   };
   const answer = readResponse(payload);
   const isEscalation = type === "escalation";
+
+  // Keep empty Jira searches intentionally minimal: no status heading,
+  // key-entry form, or secondary controls should appear.
+  if (type === "ticket_status" && (!Array.isArray(payload?.tickets) || payload.tickets.length === 0)) {
+    const emptyMessage = payload.lookup === "employee_email"
+      ? "No such tickets are associated with email-id"
+      : "There are no Jira tickets matching with issue description";
+    return <p className="answer-text jira-empty-result">{emptyMessage}</p>;
+  }
   const isPlaceholder = type === "ticket_status_not_enabled";
   return (
     <div className="assistant-content">
@@ -255,23 +241,14 @@ function AssistantContent({ payload }) {
           <p>Status: <StatusBadge status={payload.ticket.status || "Created"} category={payload.ticket.status_category} /></p>
         </div>
       )}
-      {payload?.type === "ticket_status" && (
+      {payload?.type === "ticket_status" && Array.isArray(payload.tickets) && payload.tickets.length > 0 && (
         <div className="ticket-status-results">
-          <strong>Jira Ticket Status</strong>
+          <strong>Jira Tickets</strong>
           <p>{payload.message}</p>
-          {payload.onLookupTicket && <TicketKeyLookup onLookup={payload.onLookupTicket} />}
-
-          {Array.isArray(payload.tickets) &&
-            payload.tickets.length > 0 && (
               <TicketSelection
                 tickets={payload.tickets}
-                onView={(key) => {
-                  if (payload.onViewTicket) {
-                    payload.onViewTicket(key);
-                  }
-                }}
+            onView={(key) => payload.onViewTicket?.(key)}
               />
-            )}
         </div>
       )}
 
@@ -287,10 +264,7 @@ function AssistantContent({ payload }) {
       )}
       {payload?.type === "ticket_status_error" && <div className="notice"><Activity size={16} /> {payload.message}</div>}
       {payload?.type === "request_email" && (
-        <div className="notice">
-          <p>{payload.message}</p>
-          {payload.onLookupTicket && <TicketKeyLookup onLookup={payload.onLookupTicket} />}
-        </div>
+        <div className="notice"><p>{payload.message}</p></div>
       )}
     </div>
   );
@@ -386,9 +360,6 @@ export default function App() {
       }
       if (data.type === "ticket_created") {
         payload.onCheckStatus = (key) => callChat({ message: `Check Jira ticket status for ${key}`, intent: "ticket_status"});
-      }
-      if (data.type === "ticket_status" || data.type === "ticket_details" || data.type === "request_email") {
-        payload.onLookupTicket = (key) => callChat({ message: `Show latest Jira ticket status and details for ${key}`, intent: "ticket_status" });
       }
       if (data.type === "ticket_status") {
         payload.onViewTicket = (key) => callChat({ message: `Show complete details and support team comments for ${key}`, intent: "ticket_status" });

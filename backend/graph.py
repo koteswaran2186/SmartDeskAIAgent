@@ -398,6 +398,9 @@ def _ticket_search_query(message: str) -> str:
         r"^\s*(?:check|find|search)\s+(?:if\s+)?(?:a\s+)?(?:jira\s+)?ticket\s+(?:exists\s+)?(?:for|about|on)?\s*",
         r"^\s*(?:search jira for|find jira tickets? for|show (?:all )?tickets? related to|(?:show|list) (?:all )?tickets? for|tickets? for)\s+",
         r"^\s*(?:is there|are there)\s+(?:an?\s+)?existing\s+(?:jira\s+)?ticket\s+(?:for|about|on)\s+",
+        r"^\s*can you tell me (?:the )?(?:list|show) (?:of )?(?:all )?tickets?(?: created)?(?: in jira)?\s*",
+        r"^\s*(?:show|list) (?:all )?tickets?(?: created)? in jira\s*",
+        r"^\s*(?:show|list) (?:all )?tickets?\s*",
     ]
     for pattern in patterns:
         updated = re.sub(pattern, "", query, flags=re.IGNORECASE)
@@ -473,7 +476,7 @@ def ticket_status_node(state: SmartDeskState) -> dict:
                     "message": (
                         f"Found {len(tickets)} Jira ticket(s) associated with {email}. "
                         "Tickets are ordered by creation date, newest first."
-                        if tickets else f"No Jira tickets were found for {email}."
+                        if tickets else "No such tickets are associated with email-id"
                     ),
                 }
             }
@@ -504,7 +507,7 @@ def ticket_status_node(state: SmartDeskState) -> dict:
                 "tickets": tickets,
                 "message": (
                     f"Found {len(tickets)} Jira ticket(s) matching '{query}'."
-                    if tickets else f"I couldn't find any Jira tickets matching '{query}'."
+                    if tickets else "There are no Jira tickets matching with issue description"
                 ),
             }
         }
