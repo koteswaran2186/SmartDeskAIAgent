@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from langgraph.graph import END, START, StateGraph
 from langchain_core.prompts import ChatPromptTemplate
 from backend.config import llm, logger
+from backend.guardrails import check_input
 from backend.rag import ask_knowledge_base
 from backend.jira_service import create_ticket, get_employee_tickets, get_ticket_status, search_tickets_by_query
 from backend.tools import build_jira_ticket_status_tool
@@ -38,6 +39,62 @@ minor inconvenience (Low). Return only the requested structured fields.""",
 # before the structured-output model is invoked. Calling llm.with_structured_output
 # directly with a dict causes: Invalid input type <class 'dict'>.
 ticket_draft_chain = TICKET_PROMPT | llm.with_structured_output(TicketDraft)
+
+
+class QueryIntentDecision(BaseModel):
+    intent: Literal["greeting", "knowledge", "create_ticket", "ticket_status", "other"] = Field(
+        description="Classify as greeting, knowledge, create_ticket, ticket_status, or other."
+    )
+
+
+QUERY_INTENT_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", """You are the first conversational router for SmartDesk. Classify the user's latest message.
+- greeting: greetings, thanks, pleasantries, or ordinary social conversation (Hi, hello, how are you, good morning, thanks).
+- knowledge: a question seeking HR, IT, payroll, onboarding, or company-policy information, or legitimate troubleshooting guidance.
+- create_ticket: the user explicitly asks to report an issue, raise/log/create a support ticket, or requests support intervention.
+- ticket_status: asks for an existing Jira ticket, ticket key, status, progress, search, or list of tickets by employee email/issue description.
+- other: unrelated or unclear request that does not fit the above.
+A problem statement alone is a knowledge/troubleshooting request unless the user explicitly asks to raise a ticket.
+Do not classify a greeting as knowledge. Return only the structured intent."""),
+    ("human", "User message: {message}"),
+])
+query_intent_chain = QUERY_INTENT_PROMPT | llm.with_structured_output(QueryIntentDecision)
+
+GENERAL_CHAT_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", "You are SmartDesk, a friendly employee support assistant. Respond naturally and briefly to greetings, thanks, and casual conversation. Do not search the knowledge base, create Jira tickets, or claim to have performed an action. If appropriate, invite the employee to ask an HR, IT, payroll, onboarding, company-policy, or Jira support question."),
+    ("human", "{message}"),
+])
+
+class TicketExplanation(BaseModel):
+    answer: str = Field(description="A concise employee-facing explanation based only on the supplied Jira ticket data.")
+
+TICKET_EXPLANATION_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", """You are SmartDesk, an employee support assistant.
+Explain Jira ticket information clearly and naturally using ONLY the supplied Jira data.
+Do not invent status changes, owners, dates, actions, resolutions, or support-team comments.
+If a field is missing, say it is not available. Keep ticket keys and status names exact.
+For a ticket list, summarize the number of matching tickets and their key, summary and current status.
+For one ticket, summarize its status, priority, assignee, description and latest support-team updates when present.
+Return only the requested answer."""),
+    ("human", "Employee request: {question}\\nJira data: {ticket_data}"),
+])
+ticket_explanation_chain = TICKET_EXPLANATION_PROMPT | llm.with_structured_output(TicketExplanation)
+
+def _explain_ticket_data(question: str, data: Any) -> str:
+    """Generate a grounded natural-language explanation of actual Jira API results."""
+    try:
+        result = ticket_explanation_chain.invoke({
+            "question": question,
+            "ticket_data": str(data)[:14000],
+        })
+        return result.answer.strip()
+    except Exception:
+        logger.exception("LLM Jira ticket explanation failed; returning factual fallback.")
+        if isinstance(data, list):
+            return f"Jira returned {len(data)} matching ticket(s). The ticket records are shown below."
+        key = data.get("key", "the requested ticket") if isinstance(data, dict) else "the requested ticket"
+        status = data.get("status", "not available") if isinstance(data, dict) else "not available"
+        return f"Jira ticket {key} has status {status}. See the ticket details below."
 
 # Demo/single-process state. Use Redis/DB with TTL + atomic state transitions for multi-worker production.
 _PENDING: dict[str, dict[str, Any]] = {}
@@ -181,19 +238,40 @@ def _confirmation_node(state: SmartDeskState) -> dict:
             return {"response": response}
         if decision is not True:
             return {"response": _preview_payload(conversation_id, pending)}
-        if not pending.get("employee_id") or not pending.get("employee_email") or not pending.get("summary") or not pending.get("description"):
-            preview = _preview_payload(conversation_id, pending)
-            preview["message"] = "Please complete the required ticket fields (employee ID, valid employee email, summary and description) before confirming."
-            return {"response": preview}
+        # Validate every required field on the server as well as in the UI.
+        # Never call Jira unless all required values are present and valid.
+        required_fields = {
+            "summary": "Issue summary is required.",
+            "description": "Issue description is required.",
+            "employee_id": "Employee ID is required.",
+            "employee_email": "Employee email is required.",
+        }
+        field_errors = {
+            field: message for field, message in required_fields.items()
+            if not str(pending.get(field) or "").strip()
+        }
         import re
-        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", pending["employee_email"].strip()):
+        email_value = str(pending.get("employee_email") or "").strip()
+        if email_value and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email_value):
+            field_errors["employee_email"] = "Enter a valid employee email address."
+        if field_errors:
             preview = _preview_payload(conversation_id, pending)
-            preview["message"] = "Please enter a valid employee email address before confirming."
+            preview["field_errors"] = field_errors
+            preview["message"] = "Please complete or correct the highlighted required fields before creating the Jira ticket."
             return {"response": preview}
         if not state.get("jira_session"):
-            preview = _preview_payload(conversation_id, pending)
-            preview["message"] = "Your ticket details are saved. Connect your Jira account, then select Confirm and create Jira ticket again. No ticket has been created."
-            return {"response": preview}
+            # The Jira session may have expired between preview and confirmation.
+            # Discard the draft and require a fresh request after Jira is connected.
+            with _TICKET_LOCK:
+                _PENDING.pop(conversation_id, None)
+                _COMPLETED.pop(conversation_id, None)
+            return {
+                "response": {
+                    "type": "jira_not_connected",
+                    "requires_confirmation": False,
+                    "message": "Connect your Jira account and then submit a new Jira ticket request for your support request.",
+                }
+            }
         # Reserve the pending record while the network request is in progress to avoid double submissions.
         pending["creating"] = True
     try:
@@ -261,12 +339,22 @@ def _confirmation_node(state: SmartDeskState) -> dict:
 
 
 def knowledge_node(state: SmartDeskState) -> dict:
+    """Answer from RAG; insufficient evidence offers escalation but never drafts a ticket."""
     result = ask_knowledge_base(state["message"])
     if result.get("escalate"):
-        response = _prepare_ticket(state["conversation_id"], state["message"], state.get("employee_email"))
-        response["sources"] = result.get("sources", [])
-        response["retrieved_count"] = result.get("retrieved_count", 0)
-        response["retrieval_status"] = result.get("retrieval_status")
+        response = {
+            "type": "knowledge_insufficient",
+            "answer": "I don't have enough information in the knowledge base.",
+            "message": (
+                "Would you like me to create a new Jira support ticket for this "
+                "HR, IT, Policies, or Onboarding query?"
+            ),
+            "ticket_request_context": state["message"],
+            "sources": result.get("sources", []),
+            "retrieved_count": result.get("retrieved_count", 0),
+            "retrieval_status": result.get("retrieval_status"),
+            "retrieval_strategy": result.get("retrieval_strategy"),
+        }
     else:
         response = {
             "type": "knowledge_answer", "answer": result["answer"],
@@ -281,8 +369,23 @@ def knowledge_node(state: SmartDeskState) -> dict:
 
 
 def explicit_ticket_node(state: SmartDeskState) -> dict:
-    # Explicit user request to create/report an issue also requires preview + confirmation.
-    return {"response": _prepare_ticket(state["conversation_id"], state["message"], state.get("employee_email"))}
+    """Only prepare a ticket preview when Jira is already connected."""
+    conversation_id = state["conversation_id"]
+    if not state.get("jira_session"):
+        # Do not leave a pending draft behind while the employee connects Jira.
+        with _TICKET_LOCK:
+            _PENDING.pop(conversation_id, None)
+            _COMPLETED.pop(conversation_id, None)
+        return {
+            "response": {
+                "type": "jira_not_connected",
+                "requires_confirmation": False,
+                "message": "Connect your Jira account and then submit a new Jira ticket request for your support request.",
+            }
+        }
+
+    # Explicit user request + active Jira session: show preview, then require confirmation.
+    return {"response": _prepare_ticket(conversation_id, state["message"], state.get("employee_email"))}
 
 def _ticket_search_query(message: str) -> str:
     """Remove common ticket-search phrasing and retain the issue description."""
@@ -335,11 +438,16 @@ def ticket_status_node(state: SmartDeskState) -> dict:
             issue_key = key_match.group(1)
             status_tool = build_jira_ticket_status_tool(session)
             ticket = status_tool.invoke({"issue_key": issue_key})
+            answer = _explain_ticket_data(
+                f"Explain the latest Jira ticket details for {ticket['key']}.",
+                ticket,
+            )
             return {
                 "response": {
                     "type": "ticket_details",
+                    "answer": answer,
                     "ticket": ticket,
-                    "message": f"Here are the latest details and support-team updates for {ticket['key']}." 
+                    "message": f"Here are the latest details and support-team updates for {ticket['key']}."
                 }
             }
 
@@ -351,9 +459,14 @@ def ticket_status_node(state: SmartDeskState) -> dict:
         if email:
             # Return the full historical result set (up to the Jira search safety cap).
             tickets = get_employee_tickets(session, email, max_results=1000)
+            answer = _explain_ticket_data(
+                f"Summarize the Jira tickets associated with employee {email}.",
+                tickets,
+            )
             return {
                 "response": {
                     "type": "ticket_status",
+                    "answer": answer,
                     "lookup": "employee_email",
                     "employee_email": email,
                     "tickets": tickets,
@@ -378,9 +491,14 @@ def ticket_status_node(state: SmartDeskState) -> dict:
             }
 
         tickets = search_tickets_by_query(session, query, max_results=100)
+        answer = _explain_ticket_data(
+            f"Summarize Jira tickets matching this issue description: {query}",
+            tickets,
+        )
         return {
             "response": {
                 "type": "ticket_status",
+                "answer": answer,
                 "lookup": "query",
                 "search_query": query,
                 "tickets": tickets,
@@ -396,7 +514,7 @@ def ticket_status_node(state: SmartDeskState) -> dict:
 
 
 def clarification_node(state: SmartDeskState) -> dict:
-    return {"response": {"type": "clarification", "message": "Please ask an HR, IT, payroll, onboarding or company-policy question, or describe a support issue."}}
+    return {"response": {"type": "clarification", "message": "Sorry i don't know. Please ask anything related to HR, IT, payroll, onboarding or company-policy question, or describe a support issue."}}
 
 
 def route_by_intent(state: SmartDeskState) -> str:
@@ -459,8 +577,47 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
     message = (message or "").strip()
     if not conversation_id or not message:
         raise ValueError("conversation_id and message are required")
+
+    # A confirmation/cancellation or a follow-up to a pending preview must
+    # continue its existing HITL workflow without reclassifying the message.
+    has_pending_ticket = conversation_id in _PENDING
+    effective_intent = intent
+    if confirm_ticket is None and not has_pending_ticket:
+        # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.
+        blocked = check_input(message)
+        if blocked:
+            return blocked
+
+        # LLM-first conversational classification. Greetings are answered by
+        # the LLM directly and never enter RAG or Jira workflows.
+        try:
+            decision = query_intent_chain.invoke({"message": message})
+            inferred_intent = decision.intent
+        except Exception:
+            logger.exception("SmartDesk intent classification failed; using selected UI intent")
+            inferred_intent = intent
+
+        if inferred_intent == "greeting":
+            try:
+                greeting = GENERAL_CHAT_PROMPT | llm
+                answer = greeting.invoke({"message": message}).content
+            except Exception:
+                logger.exception("SmartDesk general-chat response failed")
+                answer = "Hello! I'm SmartDesk. How can I help with an HR, IT, payroll, onboarding, policy, or Jira support question today?"
+            return {"type": "general_chat", "answer": str(answer).strip()}
+
+        # Natural-language intent is authoritative. Merely selecting a UI mode
+        # must not create a ticket unless the message explicitly asks to raise/log it.
+        # Ticket lookup remains available from the dedicated UI lookup controls.
+        if intent == "ticket_status":
+            effective_intent = "ticket_status"
+        else:
+            effective_intent = inferred_intent if inferred_intent in (
+                "knowledge", "create_ticket", "ticket_status", "other"
+            ) else "knowledge"
+
     state: SmartDeskState = {"conversation_id": conversation_id, "message": message,
-                             "intent": intent, "employee_email": employee_email,
+                             "intent": effective_intent, "employee_email": employee_email,
                              "confirm_ticket": confirm_ticket,
                              "ticket_description_override": ticket_description_override,
                              "ticket_fields": ticket_fields, "jira_session": jira_session}

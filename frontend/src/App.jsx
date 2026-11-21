@@ -107,8 +107,6 @@ function TicketDetails({ ticket, onRefresh }) {
     <div className="ticket-details" style={ui.card}>
       <div style={ui.row}>
         <div><strong>{ticket.key}</strong> <StatusBadge status={ticket.status} category={ticket.status_category} /></div>
-        <div style={{ display: "flex", gap: 8 }}>
-        </div>
       </div>
       <h4 style={{ margin: "10px 0 0" }}>{ticket.summary || "(No summary)"}</h4>
       <div style={ui.grid}>
@@ -165,7 +163,30 @@ function AssistantContent({ payload }) {
   const [employeeEmail, setEmployeeEmail] = useState(payload?.ticket_preview?.employee_email || "");
   const [priority, setPriority] = useState(payload?.ticket_preview?.priority || "Medium");
   const [labels, setLabels] = useState((payload?.ticket_preview?.labels || []).join(", "));
+  const [fieldErrors, setFieldErrors] = useState(payload?.field_errors || {});
   const type = payload?.type || "assistant";
+  const updateRequiredField = (field, setter) => (value) => {
+    setter(value);
+    setFieldErrors(current => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
+  const confirmTicket = () => {
+    const errors = {};
+    if (!ticketSummary.trim()) errors.summary = "Issue summary is required.";
+    if (!ticketDescription.trim()) errors.description = "Issue description is required.";
+    if (!employeeId.trim()) errors.employee_id = "Employee ID is required.";
+    if (!employeeEmail.trim()) errors.employee_email = "Employee email is required.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employeeEmail.trim())) {
+      errors.employee_email = "Enter a valid employee email address.";
+    }
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
+    payload.onConfirm?.({summary:ticketSummary.trim(), description:ticketDescription.trim(), employee_id:employeeId.trim(), employee_email:employeeEmail.trim(), priority, labels:labels.split(",").map(x=>x.trim()).filter(Boolean)});
+  };
   const answer = readResponse(payload);
   const isEscalation = type === "escalation";
   const isPlaceholder = type === "ticket_status_not_enabled";
@@ -188,14 +209,19 @@ function AssistantContent({ payload }) {
       {payload?.type === "ticket_confirmation" && payload?.ticket_preview && (
         <div className="ticket-preview">
           <strong>Ticket preview — please review</strong>
-          <label className="ticket-description-label">Issue summary</label>
-          <input className="ticket-description-edit" value={ticketSummary} onChange={e => setTicketSummary(e.target.value)} />
-          <label className="ticket-description-label">Issue description</label>
-          <textarea className="ticket-description-edit" value={ticketDescription} onChange={e => setTicketDescription(e.target.value)} rows={5} />
+          {payload.message && <p className="ticket-preview-message" role="status">{payload.message}</p>}
+          <label className="ticket-description-label">Issue summary *</label>
+          <input className={`ticket-description-edit ${fieldErrors.summary ? "ticket-field-invalid" : ""}`} value={ticketSummary} aria-invalid={!!fieldErrors.summary} aria-describedby={fieldErrors.summary ? "ticket-summary-error" : undefined} onChange={e => updateRequiredField("summary", setTicketSummary)(e.target.value)} />
+          {fieldErrors.summary && <small id="ticket-summary-error" className="ticket-field-error" role="alert">{fieldErrors.summary}</small>}
+          <label className="ticket-description-label">Issue description *</label>
+          <textarea className={`ticket-description-edit ${fieldErrors.description ? "ticket-field-invalid" : ""}`} value={ticketDescription} aria-invalid={!!fieldErrors.description} aria-describedby={fieldErrors.description ? "ticket-description-error" : undefined} onChange={e => updateRequiredField("description", setTicketDescription)(e.target.value)} rows={5} />
+          {fieldErrors.description && <small id="ticket-description-error" className="ticket-field-error" role="alert">{fieldErrors.description}</small>}
           <label className="ticket-description-label">Employee ID *</label>
-          <input className="ticket-description-edit" value={employeeId} onChange={e => setEmployeeId(e.target.value)} placeholder="Enter your employee ID" required />
+          <input className={`ticket-description-edit ${fieldErrors.employee_id ? "ticket-field-invalid" : ""}`} value={employeeId} aria-invalid={!!fieldErrors.employee_id} aria-describedby={fieldErrors.employee_id ? "ticket-employee-id-error" : undefined} onChange={e => updateRequiredField("employee_id", setEmployeeId)(e.target.value)} placeholder="Enter your employee ID" />
+          {fieldErrors.employee_id && <small id="ticket-employee-id-error" className="ticket-field-error" role="alert">{fieldErrors.employee_id}</small>}
           <label className="ticket-description-label">Employee Email *</label>
-          <input className="ticket-description-edit" type="email" value={employeeEmail} onChange={e => setEmployeeEmail(e.target.value)} placeholder="Enter your employee email" required />
+          <input className={`ticket-description-edit ${fieldErrors.employee_email ? "ticket-field-invalid" : ""}`} type="email" value={employeeEmail} aria-invalid={!!fieldErrors.employee_email} aria-describedby={fieldErrors.employee_email ? "ticket-employee-email-error" : undefined} onChange={e => updateRequiredField("employee_email", setEmployeeEmail)(e.target.value)} placeholder="Enter your employee email" />
+          {fieldErrors.employee_email && <small id="ticket-employee-email-error" className="ticket-field-error" role="alert">{fieldErrors.employee_email}</small>}
           <label className="ticket-description-label">Priority</label>
           <select className="ticket-description-edit" value={priority} onChange={e => setPriority(e.target.value)}>
             {['Lowest','Low','Medium','High','Highest'].map(x => <option key={x}>{x}</option>)}
@@ -227,15 +253,8 @@ function AssistantContent({ payload }) {
           <p>Ticket ID: {payload.ticket.id}</p>
           <p>Ticket key: <strong>{payload.ticket.key}</strong></p>
           <p>Status: <StatusBadge status={payload.ticket.status || "Created"} category={payload.ticket.status_category} /></p>
-          {payload.onCheckStatus && (
-            <button type="button" onClick={() => payload.onCheckStatus(payload.ticket.key)}>Check latest Jira status</button>
-          )}
-          {payload.ticket.url && (
-            <a href={payload.ticket.url} target="_blank" rel="noreferrer">Open in Jira</a>
-          )}
         </div>
       )}
-      
       {payload?.type === "ticket_status" && (
         <div className="ticket-status-results">
           <strong>Jira Ticket Status</strong>
@@ -264,12 +283,6 @@ function AssistantContent({ payload }) {
             ticket={payload.ticket}
             onRefresh={payload.onRefreshTicket}
           />
-        </div>
-      )}
-      {payload?.type === "jira_not_connected" && (
-        <div className="notice jira-connect-prompt">
-          <p><Activity size={16} /> {payload.message}</p>
-          <button type="button" onClick={() => payload.onConnectJira?.()}>Connect Jira</button>
         </div>
       )}
       {payload?.type === "ticket_status_error" && <div className="notice"><Activity size={16} /> {payload.message}</div>}
@@ -385,6 +398,17 @@ export default function App() {
       }
       setMessages(prev => {
         const createdMessage = { role: "assistant", payload };
+
+        // A disconnected/expired Jira session invalidates any ticket preview.
+        // Remove every stale preview card so the employee sees only the
+        // connection prompt and must submit a fresh request after OAuth.
+        if (data.type === "jira_not_connected") {
+          const withoutTicketPreviews = prev.filter(
+            item => !(item.role === "assistant" && item.payload?.type === "ticket_confirmation")
+          );
+          return [...withoutTicketPreviews, createdMessage];
+        }
+
         if (replaceTicketReview && ["ticket_created", "duplicate_ticket_found", "ticket_cancelled"].includes(data.type)) {
           const next = [...prev];
           const reviewIndex = next.findLastIndex(item => item.role === "assistant" && item.payload?.type === "ticket_confirmation");
