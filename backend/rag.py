@@ -17,6 +17,7 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 
 from backend.config import llm, logger
+from backend.tracing import traceable
 from backend.data import vector_db
 
 
@@ -156,6 +157,7 @@ def _source_record(doc: Any, score: float | None = None, **scores: float) -> dic
     return result
 
 
+@traceable(name="ChromaDB Hybrid Retrieval", run_type="retriever", tags=["smartdesk", "rag", "chromadb", "hybrid-search"])
 def retrieve_knowledge(question: str, k: int | None = None) -> list[tuple[Any, float, float, float]]:
     """Retrieve chunks using dense + BM25 search, fused with RRF.
 
@@ -217,6 +219,7 @@ def retrieve_knowledge(question: str, k: int | None = None) -> list[tuple[Any, f
     ]
 
 
+@traceable(name="Grounded RAG Answer", run_type="chain", tags=["smartdesk", "rag", "grounded-generation"])
 def ask_knowledge_base(question: str) -> dict:
     question = (question or "").strip()
     if not question:

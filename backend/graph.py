@@ -1,12 +1,14 @@
 """LangGraph orchestration: grounded RAG first, Jira only after confirmation."""
 from __future__ import annotations
+import os
 import re
 from threading import RLock
 from typing import Any, Literal, TypedDict
 from pydantic import BaseModel, Field
 from langgraph.graph import END, START, StateGraph
 from langchain_core.prompts import ChatPromptTemplate
-from backend.config import llm, logger
+from backend.config import llm, logger, LANGSMITH_PROJECT
+from backend.tracing import traceable
 from backend.guardrails import check_input
 from backend.rag import ask_knowledge_base
 from backend.jira_service import create_ticket, get_employee_tickets, get_ticket_status, search_tickets_by_query
@@ -398,9 +400,6 @@ def _ticket_search_query(message: str) -> str:
         r"^\s*(?:check|find|search)\s+(?:if\s+)?(?:a\s+)?(?:jira\s+)?ticket\s+(?:exists\s+)?(?:for|about|on)?\s*",
         r"^\s*(?:search jira for|find jira tickets? for|show (?:all )?tickets? related to|(?:show|list) (?:all )?tickets? for|tickets? for)\s+",
         r"^\s*(?:is there|are there)\s+(?:an?\s+)?existing\s+(?:jira\s+)?ticket\s+(?:for|about|on)\s+",
-        r"^\s*can you tell me (?:the )?(?:list|show) (?:of )?(?:all )?tickets?(?: created)?(?: in jira)?\s*",
-        r"^\s*(?:show|list) (?:all )?tickets?(?: created)? in jira\s*",
-        r"^\s*(?:show|list) (?:all )?tickets?\s*",
     ]
     for pattern in patterns:
         updated = re.sub(pattern, "", query, flags=re.IGNORECASE)
@@ -476,7 +475,7 @@ def ticket_status_node(state: SmartDeskState) -> dict:
                     "message": (
                         f"Found {len(tickets)} Jira ticket(s) associated with {email}. "
                         "Tickets are ordered by creation date, newest first."
-                        if tickets else "No such tickets are associated with email-id"
+                        if tickets else f"No Jira tickets were found for {email}."
                     ),
                 }
             }
@@ -573,6 +572,7 @@ def build_smartdesk_graph():
 smartdesk_graph = build_smartdesk_graph()
 
 
+@traceable(name="SmartDesk Request", run_type="chain", tags=["smartdesk", "langgraph", "employee-support"])
 def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = "knowledge",
                         employee_email: str | None = None, confirm_ticket: bool | None = None,
                         ticket_description_override: str | None = None, ticket_fields: dict | None = None,
@@ -624,5 +624,18 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
                              "confirm_ticket": confirm_ticket,
                              "ticket_description_override": ticket_description_override,
                              "ticket_fields": ticket_fields, "jira_session": jira_session}
-    result = smartdesk_graph.invoke(state)
+    # This config is inherited by the graph and its child LangChain runs.
+    # Do not add employee email, message text, Jira session data or ticket data
+    # to metadata/tags. The root and child payloads are hidden by default.
+    graph_config = {
+        "run_name": "SmartDesk LangGraph Workflow",
+        "tags": ["smartdesk", "langgraph", f"intent:{effective_intent}"],
+        "metadata": {
+            "application": "SmartDeskAI",
+            "environment": os.getenv("APP_ENV", "development"),
+            "langsmith_project": LANGSMITH_PROJECT,
+            "jira_connected": bool(jira_session),
+        },
+    }
+    result = smartdesk_graph.invoke(state, config=graph_config)
     return result.get("response", {"type": "error", "message": "No response was produced."})

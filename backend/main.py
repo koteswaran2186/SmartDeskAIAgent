@@ -8,6 +8,7 @@ from backend import jira_auth
 from pydantic import BaseModel, EmailStr, Field
 from backend.graph import run_smartdesk_graph
 from backend.config import logger
+from backend.tracing import tracing_status
 from backend.data import collection_count, load_all_files
 
 @asynccontextmanager
@@ -39,7 +40,8 @@ class ChatRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"status": "ok", "orchestration": "KnowledgeRAG+JiraHITL",
-            "retrieval_strategy": "hybrid_bm25_dense_rrf", "knowledge_collection_count": collection_count()}
+            "retrieval_strategy": "hybrid_bm25_dense_rrf", "knowledge_collection_count": collection_count(),
+            "observability": {"provider": "LangSmith", **tracing_status()}}
 
 @app.get("/graph")
 def graph_definition():

@@ -11,14 +11,34 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from openai import OpenAI
 
 # ── Load project-root .env ────────────────────────────────────
 # config.py is in backend/; the shared .env is in the project root.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
 load_dotenv(ENV_FILE, override=False)
+
+# LangSmith tracing is opt-in. Keep trace payloads hidden by default because
+# SmartDesk handles employee emails, ticket descriptions and Jira session data.
+LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "false").strip().lower() in {"1", "true", "yes", "on"}
+LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY", "").strip()
+LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "").strip()
+if LANGSMITH_TRACING and not LANGSMITH_API_KEY:
+    # Do not prevent the application from starting when tracing is misconfigured.
+    print("WARNING: LANGSMITH_TRACING is enabled but LANGSMITH_API_KEY is missing; tracing disabled.")
+    LANGSMITH_TRACING = False
+    os.environ["LANGSMITH_TRACING"] = "false"
+else:
+    os.environ["LANGSMITH_TRACING"] = "true" if LANGSMITH_TRACING else "false"
+
+# Hide all trace inputs/outputs globally, including automatic LangChain and
+# LangGraph child runs. Execution metadata and supported usage metrics remain.
+os.environ.setdefault("LANGSMITH_HIDE_INPUTS", "true")
+os.environ.setdefault("LANGSMITH_HIDE_OUTPUTS", "true")
+os.environ.setdefault("LANGSMITH_PROJECT", "")
+
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from openai import OpenAI
 
 # ── Logger ───────────────────────────────────────────────────
 def get_logger(name: str) -> logging.Logger:

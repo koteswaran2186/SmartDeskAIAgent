@@ -9,6 +9,8 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
+from backend.tracing import traceable
+
 # Load the project-root .env regardless of the process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -74,6 +76,7 @@ def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
     return {"id": str(selected["id"]), "name": str(selected["name"])}
 
 
+@traceable(name="Jira Ticket Creation", run_type="tool", tags=["smartdesk", "jira", "ticket-create"])
 def create_ticket(
     session: dict,
     *,
@@ -127,7 +130,7 @@ def create_ticket(
                     "type": "paragraph",
                     "content": [{"type": "text", "text": line or " "}],
                 }
-                for line in "\n".join(lines).splitlines()
+                for line in "\\n".join(lines).splitlines()
             ],
         },
         "labels": normalized_labels,
@@ -183,6 +186,7 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
     }
 
 
+@traceable(name="Jira Ticket Status Lookup", run_type="tool", tags=["smartdesk", "jira", "ticket-status"])
 def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     """Fetch one Jira issue by its key and return its current status and metadata."""
     if not session:
@@ -230,6 +234,7 @@ def _extract_adf_text(value: Any) -> str:
     return ""
 
 
+@traceable(name="Jira Ticket Details and Comments", run_type="tool", tags=["smartdesk", "jira", "ticket-details"])
 def get_ticket_details(
     session: dict,
     issue_key: str
@@ -389,6 +394,7 @@ def _search_issues_by_jql(
     return results[:limit]
 
 
+@traceable(name="Jira Employee Ticket Search", run_type="retriever", tags=["smartdesk", "jira", "email-ticket-search"])
 def get_employee_tickets(
     session: dict,
     employee_email: str,
@@ -405,16 +411,11 @@ def get_employee_tickets(
 
     # customfield_10044 is the Employee Email field populated by SmartDesk ticket creation.
     escaped_email = employee_email.replace("\\", "\\\\").replace('"', '\\"')
-    # SmartDesk-created issues store the address in customfield_10044 and in
-    # the description. Search both so older issues (or projects where the
-    # custom field was not populated/indexed) are still discoverable.
-    jql = (
-        f'(cf[10044] ~ "{escaped_email}" OR text ~ "{escaped_email}") '
-        "ORDER BY created DESC"
-    )
+    jql = f'cf[10044] ~ "{escaped_email}" ORDER BY created DESC'
     return _search_issues_by_jql(session, jql, max_results=max_results)
 
 
+@traceable(name="Jira Issue Description Search", run_type="retriever", tags=["smartdesk", "jira", "issue-search"])
 def search_tickets_by_query(
     session: dict,
     query: str,
