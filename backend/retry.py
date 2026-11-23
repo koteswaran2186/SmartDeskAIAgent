@@ -1,0 +1,52 @@
+"""Small bounded retry utility for transient dependency failures."""
+from __future__ import annotations
+import random
+import time
+from typing import Callable, TypeVar
+import requests
+
+T = TypeVar("T")
+_RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    if isinstance(exc, (requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError)):
+        return True
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status in _RETRYABLE_HTTP:
+        return True
+    # LangChain/OpenAI wrappers may expose status_code directly.
+    return getattr(exc, "status_code", None) in _RETRYABLE_HTTP
+
+
+def retry_call(
+    operation: Callable[[], T], *, name: str, attempts: int = 3,
+    base_delay: float = 0.6, max_delay: float = 4.0,
+    retry_if: Callable[[BaseException], bool] = is_transient_error,
+) -> T:
+    """Retry transient failures with exponential backoff and jitter.
+
+    Validation/authentication/permission errors are not retried. Callers must
+    not use this helper for non-idempotent ticket-creation POST requests.
+    """
+    attempts = max(1, min(int(attempts), 4))
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation()
+        except Exception as exc:
+            if attempt >= attempts or not retry_if(exc):
+                raise
+            delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
+            delay += random.uniform(0, delay * 0.25)
+            retry_after = None
+            response = getattr(exc, "response", None)
+            if response is not None:
+                retry_after = response.headers.get("Retry-After")
+            try:
+                if retry_after:
+                    delay = min(max_delay, max(0.0, float(retry_after)))
+            except (TypeError, ValueError):
+                pass
+            time.sleep(delay)
+    raise RuntimeError(f"{name} failed after retries")

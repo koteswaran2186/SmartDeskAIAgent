@@ -18,6 +18,7 @@ from langchain_core.prompts import ChatPromptTemplate
 
 from backend.config import llm, logger
 from backend.tracing import traceable
+from backend.retry import retry_call
 from backend.data import vector_db
 
 
@@ -175,13 +176,17 @@ def retrieve_knowledge(question: str, k: int | None = None) -> list[tuple[Any, f
 
     dense_results: list[tuple[Document, float]] = []
     try:
-        dense_results = vector_db.similarity_search_with_relevance_scores(
-            question, k=candidate_k
+        dense_results = retry_call(
+            lambda: vector_db.similarity_search_with_relevance_scores(question, k=candidate_k),
+            name="Chroma dense retrieval", attempts=3,
         )
     except Exception:
         logger.exception("Dense relevance-score search failed; trying Chroma similarity search.")
         try:
-            dense_docs = vector_db.similarity_search(question, k=candidate_k)
+            dense_docs = retry_call(
+                lambda: vector_db.similarity_search(question, k=candidate_k),
+                name="Chroma similarity retrieval", attempts=3,
+            )
             dense_results = [(doc, 0.0) for doc in dense_docs]
         except Exception:
             logger.exception("Chroma dense search failed.")
@@ -251,10 +256,10 @@ def ask_knowledge_base(question: str) -> dict:
     ]
 
     try:
-        generated: GroundedAnswer = grounded_chain.invoke({
-            "context": context,
-            "question": question,
-        })
+        generated: GroundedAnswer = retry_call(
+            lambda: grounded_chain.invoke({"context": context, "question": question}),
+            name="Grounded answer generation", attempts=3,
+        )
     except Exception:
         logger.exception("Grounded answer generation failed.")
         raise

@@ -10,10 +10,25 @@ import requests
 from dotenv import load_dotenv
 
 from backend.tracing import traceable
+from backend.retry import retry_call
 
 # Load the project-root .env regardless of the process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+
+def _jira_read_request(method: str, url: str, **kwargs):
+    """Retry idempotent Jira reads/searches on transient failures only."""
+    def send():
+        response = requests.request(method, url, **kwargs)
+        if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
+            error = requests.HTTPError(
+                f"Transient Jira HTTP response: {response.status_code}", response=response
+            )
+            raise error
+        return response
+
+    return retry_call(send, name=f"Jira {method.upper()} request", attempts=3)
 
 
 def _jira_headers(session: dict) -> dict[str, str]:
@@ -33,7 +48,7 @@ def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
         f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
         f"/rest/api/3/issue/createmeta/{project}/issuetypes"
     )
-    response = requests.get(url, headers=_jira_headers(session), timeout=30)
+    response = _jira_read_request("GET", url, headers=_jira_headers(session), timeout=30)
     if not response.ok:
         raise RuntimeError(
             "Could not retrieve Jira issue types for project "
@@ -141,13 +156,24 @@ def create_ticket(
         f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
         "/rest/api/3/issue"
     )
-    response = requests.post(
-        url,
-        json={"fields": fields},
-        headers=_jira_headers(session),
-        timeout=30,
-    )
+    # Never automatically replay issue creation: a timeout may happen after
+    # Jira committed the issue, and a second POST could create a duplicate.
+    try:
+        response = requests.post(
+            url, json={"fields": fields}, headers=_jira_headers(session), timeout=30,
+        )
+    except (requests.Timeout, requests.ConnectionError) as exc:
+        raise RuntimeError(
+            "Jira did not return a definitive response. The ticket may already have been created. "
+            "Check Jira for a matching issue before confirming or submitting again."
+        ) from exc
     if not response.ok:
+        if response.status_code >= 500:
+            raise RuntimeError(
+                "Jira returned a server error after the create request. The ticket may already have been created; "
+                "check Jira for a matching issue before submitting again. "
+                f"HTTP {response.status_code}: {response.text[:500]}"
+            )
         raise RuntimeError(
             f"Jira returned HTTP {response.status_code}: {response.text[:700]}"
         )
@@ -196,8 +222,8 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
         raise ValueError("Enter a valid Jira ticket key, for example SD-123.")
     url = (f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
            f"/rest/api/3/issue/{issue_key}")
-    response = requests.get(
-        url, params={"fields": "summary,description,status,priority,issuetype,assignee,created,updated"},
+    response = _jira_read_request(
+        "GET", url, params={"fields": "summary,description,status,priority,issuetype,assignee,created,updated"},
         headers=_jira_headers(session), timeout=30,
     )
     if response.status_code == 404:
@@ -259,17 +285,10 @@ def get_ticket_details(
     # Retrieve ticket information.
     issue_url = f"{base_url}/rest/api/3/issue/{issue_key}"
 
-    response = requests.get(
-        issue_url,
-        params={
-            "fields": (
-                "summary,description,status,priority,issuetype,"
-                "assignee,reporter,created,updated,resolutiondate,"
-                "labels"
-            )
-        },
-        headers=headers,
-        timeout=30,
+    response = _jira_read_request(
+        "GET", issue_url,
+        params={"fields": ("summary,description,status,priority,issuetype,assignee,reporter,created,updated,resolutiondate,labels")},
+        headers=headers, timeout=30,
     )
 
     if response.status_code == 404:
@@ -302,11 +321,10 @@ def get_ticket_details(
         f"{base_url}/rest/api/3/issue/{issue_key}/comment"
     )
 
-    comments_response = requests.get(
-        comments_url,
+    comments_response = _jira_read_request(
+        "GET", comments_url,
         params={"maxResults": 100, "orderBy": "-created"},
-        headers=headers,
-        timeout=30,
+        headers=headers, timeout=30,
     )
 
     comments = []
@@ -371,8 +389,8 @@ def _search_issues_by_jql(
         if next_page_token:
             body["nextPageToken"] = next_page_token
 
-        response = requests.post(
-            url, json=body, headers=_jira_headers(session), timeout=30
+        response = _jira_read_request(
+            "POST", url, json=body, headers=_jira_headers(session), timeout=30
         )
         if not response.ok:
             raise RuntimeError(

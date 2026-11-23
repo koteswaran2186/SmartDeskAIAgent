@@ -10,6 +10,7 @@ from backend.graph import run_smartdesk_graph
 from backend.config import logger
 from backend.tracing import tracing_status
 from backend.data import collection_count, load_all_files
+from backend.session_store import session_store
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -39,8 +40,24 @@ class ChatRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "orchestration": "KnowledgeRAG+JiraHITL",
-            "retrieval_strategy": "hybrid_bm25_dense_rrf", "knowledge_collection_count": collection_count(),
+    redis_ok = False
+    try:
+        redis_ok = session_store.ping()
+    except Exception:
+        logger.exception("Redis health check failed")
+    try:
+        count = collection_count()
+        chroma_ok = True
+    except Exception:
+        logger.exception("Chroma health check failed")
+        count, chroma_ok = 0, False
+    dependencies_ok = redis_ok and chroma_ok
+    return {"status": "ok" if dependencies_ok else "degraded",
+            "orchestration": "KnowledgeRAG+JiraHITL",
+            "retrieval_strategy": "hybrid_bm25_dense_rrf",
+            "knowledge_collection_count": count,
+            "dependencies": {"redis": "ok" if redis_ok else "unavailable",
+                             "chromadb": "ok" if chroma_ok else "unavailable"},
             "observability": {"provider": "LangSmith", **tracing_status()}}
 
 @app.get("/graph")
@@ -94,6 +111,11 @@ def chat(request: ChatRequest, http_request: Request):
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except Exception:
-        logger.exception("SmartDesk chat request failed")
-        raise HTTPException(status_code=500, detail="The support request could not be processed. Check backend logs.")
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except TimeoutError as exc:
+        logger.warning("SmartDesk dependency timeout for conversation %s: %s", conversation_id, exc)
+        raise HTTPException(status_code=503, detail="A required service timed out. Please try again shortly.", headers={"Retry-After": "2"})
+    except Exception as exc:
+        logger.exception("SmartDesk chat request failed for conversation %s", conversation_id)
+        raise HTTPException(status_code=503, detail="SmartDesk is temporarily unable to process this request. Please try again shortly.", headers={"Retry-After": "2"})

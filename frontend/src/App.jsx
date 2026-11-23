@@ -294,8 +294,8 @@ export default function App() {
       if (!response.ok) throw new Error(data.detail || data.message || `HTTP ${response.status}`);
       setHealth({
         loading: false,
-        ok: data.status === "ok",
-        detail: data.status === "ok" ? "FastAPI connected" : "Backend unavailable",
+        ok: data.status === "ok" || data.status === "degraded",
+        detail: data.status === "ok" ? "FastAPI connected" : data.status === "degraded" ? "Backend connected · dependency degraded" : "Backend unavailable",
         count: data.knowledge_collection_count
       });
     } catch (error) {
@@ -329,13 +329,39 @@ export default function App() {
     setBusy(true);
     setApiError("");
     try {
-      const response = await fetch("/api/chat", {
+      const requestBody = JSON.stringify({ conversation_id: conversationId, message, intent: requestIntent,
+        confirm_ticket, ticket_description_override, ticket_fields });
+      let response;
+      let data;
+      // Ticket creation confirmation is never automatically replayed: a network
+      // timeout could occur after Jira has already created the issue.
+      const mayRetry = confirm_ticket !== true;
+      const retryableStatuses = [408, 425, 429, 500, 502, 503, 504];
+      for (let attempt = 1; attempt <= (mayRetry ? 3 : 1); attempt++) {
+        try {
+          response = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversation_id: conversationId, message, intent: requestIntent,
-          confirm_ticket, ticket_description_override, ticket_fields })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || data.message || `Request failed (${response.status})`);
+            body: requestBody
+          });
+          const raw = await response.text();
+          try { data = raw ? JSON.parse(raw) : {}; }
+          catch { data = { detail: raw || `Unexpected server response (${response.status})` }; }
+          if (response.ok) break;
+          if (!mayRetry || !retryableStatuses.includes(response.status) || attempt === 3) {
+            throw new Error(data.detail || data.message || `Request failed (${response.status})`);
+          }
+          const retryAfter = Number(response.headers.get("Retry-After"));
+          const delay = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 5000)
+            : Math.min(700 * (2 ** (attempt - 1)), 3000);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        } catch (requestError) {
+          if (requestError.message && !/fetch|network|load failed/i.test(requestError.message)) throw requestError;
+          if (!mayRetry || attempt === 3) throw new Error("Network connection failed. Please check that the backend is running and try again.");
+          await new Promise(resolve => setTimeout(resolve, Math.min(700 * (2 ** (attempt - 1)), 3000)));
+        }
+      }
+      if (!response?.ok) throw new Error(data?.detail || data?.message || "The request could not be completed.");
       const payload = { ...data };
       if (data.type === "ticket_confirmation") {
         payload.onConfirm = (fields) => callChat({ message: "Confirm Jira ticket creation", confirm_ticket: true, ticket_fields: fields, replaceTicketReview: true });

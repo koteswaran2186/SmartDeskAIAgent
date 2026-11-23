@@ -3,7 +3,6 @@ import re
 from threading import Lock
 from typing import Dict, Optional
 from pydantic import BaseModel, Field
-
 from backend.config import llm, logger
 from backend.rag import ask_knowledge_base
 from backend.jira_service import create_ticket, get_employee_tickets

@@ -26,3 +26,5 @@ setuptools<81
 click<8.2
 tiktoken>=0.8.0
 deepeval>=3.8.9
+redis>=5.0.0,<7.0.0
+cryptography>=42.0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 import re
+import time
 from threading import RLock
 from typing import Any, Literal, TypedDict
 from pydantic import BaseModel, Field
@@ -9,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from langchain_core.prompts import ChatPromptTemplate
 from backend.config import llm, logger, LANGSMITH_PROJECT
 from backend.tracing import traceable
+from backend.retry import retry_call
 from backend.guardrails import check_input
 from backend.rag import ask_knowledge_base
 from backend.jira_service import create_ticket, get_employee_tickets, get_ticket_status, search_tickets_by_query
@@ -58,7 +60,7 @@ QUERY_INTENT_PROMPT = ChatPromptTemplate.from_messages([
 - other: unrelated or unclear request that does not fit the above.
 A problem statement alone is a knowledge/troubleshooting request unless the user explicitly asks to raise a ticket.
 Do not classify a greeting as knowledge. Return only the structured intent."""),
-    ("human", "User message: {message}"),
+    ("human", "Recent conversation:\n{conversation}\n\nLatest user message: {message}"),
 ])
 query_intent_chain = QUERY_INTENT_PROMPT | llm.with_structured_output(QueryIntentDecision)
 
@@ -85,10 +87,10 @@ ticket_explanation_chain = TICKET_EXPLANATION_PROMPT | llm.with_structured_outpu
 def _explain_ticket_data(question: str, data: Any) -> str:
     """Generate a grounded natural-language explanation of actual Jira API results."""
     try:
-        result = ticket_explanation_chain.invoke({
-            "question": question,
-            "ticket_data": str(data)[:14000],
-        })
+        result = retry_call(
+            lambda: ticket_explanation_chain.invoke({"question": question, "ticket_data": str(data)[:14000]}),
+            name="Jira ticket explanation generation", attempts=3,
+        )
         return result.answer.strip()
     except Exception:
         logger.exception("LLM Jira ticket explanation failed; returning factual fallback.")
@@ -98,10 +100,105 @@ def _explain_ticket_data(question: str, data: Any) -> str:
         status = data.get("status", "not available") if isinstance(data, dict) else "not available"
         return f"Jira ticket {key} has status {status}. See the ticket details below."
 
-# Demo/single-process state. Use Redis/DB with TTL + atomic state transitions for multi-worker production.
+# Ticket HITL state remains separate; conversation memory is stored in Redis.
 _PENDING: dict[str, dict[str, Any]] = {}
 _COMPLETED: dict[str, dict[str, Any]] = {}
+_SESSION_TTL_SECONDS = int(os.getenv("SMARTDESK_SESSION_TTL_SECONDS", "86400"))
+_SESSION_MAX_MESSAGES = int(os.getenv("SMARTDESK_SESSION_MAX_MESSAGES", "12"))
 _TICKET_LOCK = RLock()
+
+from backend.session_store import session_store
+
+_EMAIL_PATTERN = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
+
+
+def _get_session_memory(conversation_id: str) -> dict[str, Any]:
+    """Load conversation memory from Redis."""
+    memory = session_store.get(conversation_id) or {}
+    return {
+        "employee_email": memory.get("employee_email"),
+        "messages": memory.get("messages", []),
+        "last_ticket_key": memory.get("last_ticket_key"),
+        "active_issue_context": memory.get("active_issue_context", ""),
+        "updated_at": memory.get("updated_at", time.time()),
+    }
+
+
+def _remember_turn(conversation_id: str, role: str, content: str,
+                   employee_email: str | None = None,
+                   ticket_fields: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Persist dialogue and employee identity in Redis with TTL."""
+    supplied_email = employee_email or (ticket_fields or {}).get("employee_email")
+    email_match = _EMAIL_PATTERN.search(content or "") if role == "user" else None
+    remembered_email = supplied_email or (email_match.group(0) if email_match else None)
+
+    def update(memory: dict[str, Any]) -> dict[str, Any]:
+        memory.setdefault("messages", [])
+        memory.setdefault("employee_email", None)
+        memory.setdefault("last_ticket_key", None)
+        memory.setdefault("active_issue_context", "")
+        if remembered_email:
+            memory["employee_email"] = str(remembered_email).strip().lower()
+        if content and not (memory["messages"] and memory["messages"][-1].get("role") == role
+                            and memory["messages"][-1].get("content") == content):
+            memory["messages"].append({"role": role, "content": content, "timestamp": time.time()})
+            memory["messages"] = memory["messages"][-_SESSION_MAX_MESSAGES:]
+        if role == "user" and content and not re.fullmatch(
+            r"\s*(hi|hello|hey|thanks|thank you|good morning|good afternoon|good evening)[!. ]*\s*",
+            content, re.IGNORECASE
+        ):
+            memory["active_issue_context"] = "\n".join(
+                item["content"] for item in memory["messages"] if item.get("role") == "user"
+            )[-6000:]
+        return memory
+
+    memory = session_store.update(conversation_id, update)
+    return {
+        "employee_email": memory.get("employee_email"),
+        "messages": memory.get("messages", []),
+        "last_ticket_key": memory.get("last_ticket_key"),
+        "active_issue_context": memory.get("active_issue_context", ""),
+    }
+
+
+def _remember_assistant_response(conversation_id: str, response: dict[str, Any]) -> None:
+    """Persist a concise assistant turn so later messages can resolve references."""
+    if not isinstance(response, dict):
+        return
+    content = response.get("answer") or response.get("message")
+    if response.get("type") == "ticket_created":
+        ticket = response.get("ticket") or {}
+        content = f"Created Jira ticket {ticket.get('key', '')}: {ticket.get('summary', '')}"
+    if content:
+        _remember_turn(conversation_id, "assistant", str(content)[:3000])
+
+
+def _conversation_transcript(history: list[dict[str, Any]], max_chars: int = 9000) -> str:
+    lines = []
+    for item in history:
+        role = "Employee" if item.get("role") == "user" else "SmartDesk"
+        content = str(item.get("content", "")).strip()
+        if content:
+            lines.append(f"{role}: {content}")
+    return "\n".join(lines)[-max_chars:]
+
+
+def _conversation_user_context(history: list[dict[str, Any]], latest_message: str) -> str:
+    turns = [str(x.get("content", "")).strip() for x in history
+             if x.get("role") == "user" and x.get("content")]
+    if latest_message and (not turns or turns[-1] != latest_message):
+        turns.append(latest_message)
+    return "\n".join(f"- {x}" for x in turns[-12:])[-6000:]
+
+
+def _remember_ticket_key(conversation_id: str, ticket_key: str | None) -> None:
+    if not ticket_key:
+        return
+    def update(memory: dict[str, Any]) -> dict[str, Any]:
+        memory["last_ticket_key"] = ticket_key
+        return memory
+    session_store.update(conversation_id, update)
+
 
 class SmartDeskState(TypedDict, total=False):
     conversation_id: str
@@ -114,6 +211,9 @@ class SmartDeskState(TypedDict, total=False):
     jira_session: dict[str, Any] | None
     response: dict[str, Any]
     rag_result: dict[str, Any]
+    conversation_history: list[dict[str, Any]]
+    last_ticket_key: str | None
+    active_issue_context: str
 
 
 def _preview_payload(conversation_id: str, pending: dict) -> dict:
@@ -135,8 +235,14 @@ def _preview_payload(conversation_id: str, pending: dict) -> dict:
     }
 
 
-def _prepare_ticket(conversation_id: str, message: str, employee_email: str | None) -> dict:
-    draft: TicketDraft = ticket_draft_chain.invoke({"message": message})
+def _prepare_ticket(conversation_id: str, message: str, employee_email: str | None,
+                    issue_context: str = "") -> dict:
+    drafting_context = issue_context.strip() or message
+    draft: TicketDraft = retry_call(
+        lambda: ticket_draft_chain.invoke({
+            "message": f"Current employee request: {message}\n\nRelevant employee-provided conversation context:\n{drafting_context}"
+        }), name="Ticket draft generation", attempts=3,
+    )
     pending = {
         "summary": draft.summary.strip()[:250],
         "description": draft.description.strip(),
@@ -198,11 +304,13 @@ def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
         "description": (item.get("description") or "")[:1200],
         "status": item.get("status"), "updated": item.get("updated"),
     } for item in candidates]
-    decision = duplicate_check_chain.invoke({
-        "summary": pending.get("summary", ""),
-        "description": pending.get("description", ""),
-        "candidates": str(compact),
-    })
+    decision = retry_call(
+        lambda: duplicate_check_chain.invoke({
+            "summary": pending.get("summary", ""),
+            "description": pending.get("description", ""),
+            "candidates": str(compact),
+        }), name="Duplicate ticket analysis", attempts=2,
+    )
     if not decision.is_duplicate or not decision.matching_ticket_key:
         return None
     match = next((item for item in candidates if item.get("key", "").casefold() == decision.matching_ticket_key.casefold()), None)
@@ -322,6 +430,7 @@ def _confirmation_node(state: SmartDeskState) -> dict:
                 )
                 ticket["status"] = "Created — status refresh unavailable"
                 ticket["status_category"] = None
+        _remember_ticket_key(conversation_id, ticket.get("key"))
         response = {
             "type": "ticket_created", "requires_confirmation": False, "ticket": ticket,
             "message": f"Your Jira support ticket {ticket.get('key')} has been created successfully.",
@@ -335,23 +444,60 @@ def _confirmation_node(state: SmartDeskState) -> dict:
         with _TICKET_LOCK:
             if conversation_id in _PENDING:
                 _PENDING[conversation_id].pop("creating", None)
+        error_text = str(exc)
+        ambiguous = "may already have been created" in error_text.lower() or "did not return a definitive response" in error_text.lower()
         return {"response": {"type": "ticket_creation_error", "requires_confirmation": False,
-                             "message": "Jira could not create the ticket. Please check Jira configuration, project permissions and required fields, then try again.",
-                             "error": str(exc)[:500]}}
+                             "message": ("Jira did not return a definitive result. The ticket may already exist. Check Jira for a matching issue before trying again." if ambiguous else "Jira could not create the ticket. Check the Jira connection, project permissions and required fields, then correct the issue and try again."),
+                             "retryable": not ambiguous,
+                             "error": error_text[:500]}}
+
+
+class ContextualQuery(BaseModel):
+    standalone_query: str = Field(description="A standalone knowledge-base search query based on the latest message and relevant conversation context.")
+
+
+CONTEXTUAL_QUERY_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", """Rewrite the latest employee message as a standalone knowledge-base search query using the conversation transcript. Resolve references such as 'it', 'that', 'still not working', and 'what about this'. Preserve the subject and facts. Do not answer, invent facts, or combine unrelated topics. If already standalone, keep it essentially unchanged."""),
+    ("human", "Conversation:\n{transcript}\n\nLatest employee message: {message}"),
+])
+contextual_query_chain = CONTEXTUAL_QUERY_PROMPT | llm.with_structured_output(ContextualQuery)
 
 
 def knowledge_node(state: SmartDeskState) -> dict:
-    """Answer from RAG; insufficient evidence offers escalation but never drafts a ticket."""
-    result = ask_knowledge_base(state["message"])
+    """Answer from RAG, resolving follow-up references from the full recent dialogue."""
+    message = state["message"]
+    history = state.get("conversation_history", [])
+    retrieval_query = message
+    if len(history) > 1:
+        try:
+            rewritten = retry_call(
+                lambda: contextual_query_chain.invoke({
+                    "transcript": _conversation_transcript(history), "message": message
+                }), name="Contextual query rewriting", attempts=2,
+            )
+            if rewritten.standalone_query.strip():
+                retrieval_query = rewritten.standalone_query.strip()
+        except Exception:
+            logger.exception("Contextual query rewriting failed; using latest message")
+
+    try:
+        result = ask_knowledge_base(retrieval_query)
+    except Exception as exc:
+        logger.exception("Knowledge-base request failed")
+        return {"response": {
+            "type": "service_error",
+            "answer": "I couldn't complete the knowledge-base search because a service is temporarily unavailable. Please try again shortly.",
+            "message": "No Jira ticket has been created. Your request was not escalated because the knowledge service failed.",
+            "retryable": True,
+            "error": str(exc)[:300],
+        }}
     if result.get("escalate"):
         response = {
             "type": "knowledge_insufficient",
             "answer": "I don't have enough information in the knowledge base.",
-            "message": (
-                "Would you like me to create a new Jira support ticket for this "
-                "HR, IT, Policies, or Onboarding query?"
-            ),
-            "ticket_request_context": state["message"],
+            "message": ("Would you like me to create a new Jira support ticket for this "
+                        "HR, IT, Policies, or Onboarding query?"),
+            "ticket_request_context": state.get("active_issue_context") or message,
             "sources": result.get("sources", []),
             "retrieved_count": result.get("retrieved_count", 0),
             "retrieval_status": result.get("retrieval_status"),
@@ -368,7 +514,6 @@ def knowledge_node(state: SmartDeskState) -> dict:
             "answer_generation_method": result.get("answer_generation_method"),
         }
     return {"rag_result": result, "response": response}
-
 
 def explicit_ticket_node(state: SmartDeskState) -> dict:
     """Only prepare a ticket preview when Jira is already connected."""
@@ -387,7 +532,10 @@ def explicit_ticket_node(state: SmartDeskState) -> dict:
         }
 
     # Explicit user request + active Jira session: show preview, then require confirmation.
-    return {"response": _prepare_ticket(conversation_id, state["message"], state.get("employee_email"))}
+    issue_context = _conversation_user_context(state.get("conversation_history", []), state["message"])
+    return {"response": _prepare_ticket(
+        conversation_id, state["message"], state.get("employee_email"), issue_context
+    )}
 
 def _ticket_search_query(message: str) -> str:
     """Remove common ticket-search phrasing and retain the issue description."""
@@ -431,7 +579,7 @@ def ticket_status_node(state: SmartDeskState) -> dict:
     if not key_match and re.search(r"\b(status|details|updates|refresh|progress)\b|what is its|how is it", message, re.IGNORECASE):
         previous_result = _COMPLETED.get(state.get("conversation_id", ""), {})
         previous_ticket = previous_result.get("ticket", {}) if previous_result.get("type") == "ticket_created" else {}
-        previous_key = previous_ticket.get("key")
+        previous_key = previous_ticket.get("key") or state.get("last_ticket_key")
         if previous_key:
             key_match = re.match(r"(.*)", previous_key)
 
@@ -581,6 +729,10 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
     if not conversation_id or not message:
         raise ValueError("conversation_id and message are required")
 
+    # Remember employee identity and recent turns across requests sharing this conversation_id.
+    session_memory = _remember_turn(conversation_id, "user", message, employee_email, ticket_fields)
+    employee_email = session_memory.get("employee_email")
+
     # A confirmation/cancellation or a follow-up to a pending preview must
     # continue its existing HITL workflow without reclassifying the message.
     has_pending_ticket = conversation_id in _PENDING
@@ -594,7 +746,10 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
         # LLM-first conversational classification. Greetings are answered by
         # the LLM directly and never enter RAG or Jira workflows.
         try:
-            decision = query_intent_chain.invoke({"message": message})
+            decision = retry_call(
+                lambda: query_intent_chain.invoke({"message": message, "conversation": _conversation_transcript(session_memory.get("messages", []))}),
+                name="Intent classification", attempts=2,
+            )
             inferred_intent = decision.intent
         except Exception:
             logger.exception("SmartDesk intent classification failed; using selected UI intent")
@@ -603,11 +758,16 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
         if inferred_intent == "greeting":
             try:
                 greeting = GENERAL_CHAT_PROMPT | llm
-                answer = greeting.invoke({"message": message}).content
+                answer = retry_call(
+                    lambda: greeting.invoke({"message": message}).content,
+                    name="Greeting response generation", attempts=2,
+                )
             except Exception:
                 logger.exception("SmartDesk general-chat response failed")
                 answer = "Hello! I'm SmartDesk. How can I help with an HR, IT, payroll, onboarding, policy, or Jira support question today?"
-            return {"type": "general_chat", "answer": str(answer).strip()}
+            response = {"type": "general_chat", "answer": str(answer).strip()}
+            _remember_assistant_response(conversation_id, response)
+            return response
 
         # Natural-language intent is authoritative. Merely selecting a UI mode
         # must not create a ticket unless the message explicitly asks to raise/log it.
@@ -623,7 +783,10 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
                              "intent": effective_intent, "employee_email": employee_email,
                              "confirm_ticket": confirm_ticket,
                              "ticket_description_override": ticket_description_override,
-                             "ticket_fields": ticket_fields, "jira_session": jira_session}
+                             "ticket_fields": ticket_fields, "jira_session": jira_session,
+                             "conversation_history": session_memory.get("messages", []),
+                             "last_ticket_key": session_memory.get("last_ticket_key"),
+                             "active_issue_context": session_memory.get("active_issue_context", "")}
     # This config is inherited by the graph and its child LangChain runs.
     # Do not add employee email, message text, Jira session data or ticket data
     # to metadata/tags. The root and child payloads are hidden by default.
@@ -638,4 +801,6 @@ def run_smartdesk_graph(*, conversation_id: str, message: str, intent: Intent = 
         },
     }
     result = smartdesk_graph.invoke(state, config=graph_config)
-    return result.get("response", {"type": "error", "message": "No response was produced."})
+    response = result.get("response", {"type": "error", "message": "No response was produced."})
+    _remember_assistant_response(conversation_id, response)
+    return response
