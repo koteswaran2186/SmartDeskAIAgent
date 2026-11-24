@@ -130,7 +130,7 @@ LANGSMITH_PROJECT=SmartDeskAI
 - Node.js 18+
 - Running Redis instance (e.g., `docker run -d -p 6379:6379 redis:alpine`)
 
-### 1. Start the FastAPI Backend (Port `8000`)
+### 1. Start the FastAPI Backend (Port `8000`) for MAC
 ```bash
 # Create and activate a virtual environment
 python -m venv .venv
@@ -148,7 +148,7 @@ uvicorn backend.main:app --reload --port 8000
 
 Verify backend health at `http://localhost:8000/health`.
 
-### 2. Start the Frontend Express Proxy & Vite UI (Ports `3000` & `5173`)
+### 2. Start the Frontend Express Proxy & Vite UI (Ports `3000` & `5173`) for MAC
 ```bash
 cd frontend
 npm install
