@@ -6,13 +6,13 @@ from threading import RLock
 import requests
 from pathlib import Path
 from dotenv import load_dotenv
+from fastapi import HTTPException, Request
+from fastapi.responses import RedirectResponse
+
 # jira_auth.py is in backend/; load the .env from the project root.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
 load_dotenv(ENV_FILE, override=False)
-from fastapi import HTTPException, Request
-from fastapi.responses import RedirectResponse
-
 CLIENT_ID = os.getenv("ATLASSIAN_CLIENT_ID", "")
 CLIENT_SECRET = os.getenv("ATLASSIAN_CLIENT_SECRET", "")
 REDIRECT_URI = os.getenv("ATLASSIAN_REDIRECT_URI", "http://localhost:8000/api/jira/callback")
