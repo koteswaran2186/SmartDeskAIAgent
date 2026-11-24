@@ -41,6 +41,28 @@ flowchart TD
 
 ---
 
+## Knowledge Base & Semantic Chunking Strategy
+
+### 1. Domain Coverage (`dataset/`)
+The knowledge base spans four core employee support domains stored as structured JSON files:
+* **HR Policies** (`hr-policies.json`) — Leave policies, WFH guidelines, reimbursements, conduct, and reviews.
+* **IT Support** (`ITSupportDataset.json`) — Password resets, VPN setup, MFA, software requests, and historical IT support examples.
+* **Onboarding** (`onboarding.json`) — Day-one checklists, hardware allocation, benefits enrollment, and probation.
+* **Payroll & Compensation** (`payroll_Comp.json`) — Pay schedules, tax declarations, salary structure, and equity vesting.
+
+### 2. Record-Level Semantic Chunking (`backend/data.py`)
+Rather than applying arbitrary fixed-size character or token splitting (such as `RecursiveCharacterTextSplitter`), SmartDesk AI uses **Record-Level Semantic Q&A Chunking**:
+* **Atomic Semantic Units:** Each JSON Q&A pair or support record is ingested as a single, self-contained `Document` chunk (`1 Q&A Record = 1 Vector Embedding`).
+* **Contextual Header Enrichment:** Every chunk is formatted with explicit structural prefixes (`Source`, `Category`, `Question`, and `Answer`) alongside metadata (`source`, `record_id`, `category`, `record_type`).
+* **Idempotent Upserts:** Each chunk receives a deterministic ID (`<source_name>:<record_id>`), allowing safe re-ingestion without creating duplicate vectors in ChromaDB.
+
+### 3. Justification for This Strategy
+* **Preserves Question–Answer Integrity:** Fixed-size splitting often separates a policy question from its answer or cuts off conditional rules mid-sentence. Keeping each Q&A entry intact ensures the embedding (`text-embedding-3-small`) captures the complete semantic relationship between the employee's intent and the official resolution.
+* **Optimizes Hybrid Retrieval (Dense + BM25):** Structural headers (`Category`, `Question`, `Answer`) boost exact keyword matching in BM25 while giving dense vector search rich domain context, improving Reciprocal Rank Fusion (RRF) precision.
+* **Distinguishes Policy from Historical Tickets:** Tagging records via `record_type` (`question_answer` vs. `it_support_ticket`) allows the grounded LLM prompt to treat official policies as authoritative while referencing past IT tickets strictly as historical examples.
+
+---
+
 ## Project Structure
 
 ```text
@@ -48,7 +70,7 @@ flowchart TD
 │   ├── main.py             # FastAPI endpoints (/chat, /health, /graph, Jira OAuth)
 │   ├── graph.py            # LangGraph state machine, routing, HITL & duplicate guard
 │   ├── rag.py              # Hybrid search (ChromaDB + BM25 + RRF) & grounded generation
-│   ├── data.py             # JSON dataset ingestion into ChromaDB
+│   ├── data.py             # Semantic record-level JSON ingestion into ChromaDB
 │   ├── jira_service.py     # Jira Cloud REST API v3 integration (create, status, JQL search)
 │   ├── jira_auth.py        # Jira OAuth 2.0 (3LO) session handling
 │   ├── tools.py            # LangChain tool wrapper for Jira ticket status
@@ -81,9 +103,9 @@ OPENAI_API_KEY=sk-your-openai-api-key
 # Jira Cloud & OAuth 2.0 (3LO)
 JIRA_PROJECT_KEY=SD
 JIRA_ISSUE_TYPE_NAME=Task
-JIRA_CLIENT_ID=your-atlassian-client-id
-JIRA_CLIENT_SECRET=your-atlassian-client-secret
-JIRA_REDIRECT_URI=http://localhost:8000/api/jira/callback
+ATLASSIAN_CLIENT_ID=your-atlassian-client-id
+ATLASSIAN_CLIENT_SECRET=your-atlassian-client-secret
+ATLASSIAN_REDIRECT_URI=http://localhost:8000/api/jira/callback
 FRONTEND_URL=http://localhost:5173
 
 # Storage & Knowledge Base
