@@ -91,7 +91,6 @@ function TicketSelection({ tickets, onView }) {
         <div className="ticket-status-item" style={ui.card} key={ticket.key || ticket.id}>
           <div style={ui.row}>
             <div><span style={ui.muted}>{index + 1}.</span> <strong>{ticket.key}</strong> <StatusBadge status={ticket.status} category={ticket.status_category} /></div>
-            {onView && <button type="button" onClick={() => onView(ticket.key)}>View details</button>}
           </div>
           <p>{ticket.summary || "(No summary)"}</p>
           <small>Priority: {ticket.priority || "Not set"} · Created: {fmtDate(ticket.created)} · Updated: {fmtDate(ticket.updated)}</small>

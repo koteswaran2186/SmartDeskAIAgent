@@ -1,4 +1,5 @@
 """Jira Cloud REST API integration for SmartDesk support tickets."""
+
 from __future__ import annotations
 
 import os
@@ -9,16 +10,18 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
-from backend.tracing import traceable
 from backend.retry import retry_call
+from backend.tracing import traceable
 
 # Load the project-root .env regardless of the process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
+JIRA_EMAIL_FIELD = os.getenv("JIRA_EMAIL_FIELD", "")
 
 
 def _jira_read_request(method: str, url: str, **kwargs):
     """Retry idempotent Jira reads/searches on transient failures only."""
+
     def send():
         response = requests.request(method, url, **kwargs)
         if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
@@ -65,22 +68,22 @@ def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
     # Prefer an exact ID match when configured; otherwise resolve by exact name.
     selected = None
     if configured_id:
-        selected = next((item for item in issue_types if str(item.get("id")) == configured_id), None)
+        selected = next(
+            (item for item in issue_types if str(item.get("id")) == configured_id), None
+        )
     else:
         selected = next(
-            (item for item in issue_types
-             if item.get("name", "").casefold() == configured_name.casefold()),
+            (
+                item
+                for item in issue_types
+                if item.get("name", "").casefold() == configured_name.casefold()
+            ),
             None,
         )
 
     if not selected:
-        available = ", ".join(
-            f"{item.get('name')} (ID: {item.get('id')})" for item in issue_types
-        )
-        configured = (
-            f"ID '{configured_id}'" if configured_id
-            else f"name '{configured_name}'"
-        )
+        available = ", ".join(f"{item.get('name')} (ID: {item.get('id')})" for item in issue_types)
+        configured = f"ID '{configured_id}'" if configured_id else f"name '{configured_name}'"
         raise RuntimeError(
             f"Configured Jira issue type {configured} is not available for project "
             f"'{project}'. Available issue types: {available}. "
@@ -91,7 +94,9 @@ def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
     return {"id": str(selected["id"]), "name": str(selected["name"])}
 
 
-@traceable(name="Jira Ticket Creation", run_type="tool", tags=["smartdesk", "jira", "ticket-create"])
+@traceable(
+    name="Jira Ticket Creation", run_type="tool", tags=["smartdesk", "jira", "ticket-create"]
+)
 def create_ticket(
     session: dict,
     *,
@@ -126,17 +131,23 @@ def create_ticket(
     # Do not assume an issue type ID is portable between Jira sites/projects.
     issue_type = _resolve_issue_type(session, project)
 
-    lines = [f"Employee ID: {employee_id}", f"Employee Email: {employee_email}", "Source: SmartDesk AI", "", description]
+    lines = [
+        f"Employee ID: {employee_id}",
+        f"Employee Email: {employee_email}",
+        "Source: SmartDesk AI",
+        "",
+        description,
+    ]
     normalized_labels = [
         re.sub(r"\s+", "-", str(label).strip())
         for label in (labels or [])
         if label and str(label).strip()
     ]
-    fields = {
+    fields: dict[str, Any] = {
         "project": {"key": project},
         "issuetype": {"id": issue_type["id"]},
         "summary": summary[:250],
-        "customfield_10044": employee_email,
+        JIRA_EMAIL_FIELD: employee_email,
         "description": {
             "type": "doc",
             "version": 1,
@@ -145,22 +156,22 @@ def create_ticket(
                     "type": "paragraph",
                     "content": [{"type": "text", "text": line or " "}],
                 }
-                for line in "\\n".join(lines).splitlines()
+                for line in "\n".join(lines).splitlines()
             ],
         },
         "labels": normalized_labels,
         "priority": {"name": priority},
     }
 
-    url = (
-        f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
-        "/rest/api/3/issue"
-    )
+    url = f"https://api.atlassian.com/ex/jira/{session['cloud_id']}/rest/api/3/issue"
     # Never automatically replay issue creation: a timeout may happen after
     # Jira committed the issue, and a second POST could create a duplicate.
     try:
         response = requests.post(
-            url, json={"fields": fields}, headers=_jira_headers(session), timeout=30,
+            url,
+            json={"fields": fields},
+            headers=_jira_headers(session),
+            timeout=30,
         )
     except (requests.Timeout, requests.ConnectionError) as exc:
         raise RuntimeError(
@@ -174,9 +185,7 @@ def create_ticket(
                 "check Jira for a matching issue before submitting again. "
                 f"HTTP {response.status_code}: {response.text[:500]}"
             )
-        raise RuntimeError(
-            f"Jira returned HTTP {response.status_code}: {response.text[:700]}"
-        )
+        raise RuntimeError(f"Jira returned HTTP {response.status_code}: {response.text[:700]}")
 
     data = response.json()
     key = data.get("key")
@@ -205,31 +214,41 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
         "issue_type": issue_type.get("name"),
         "assignee": assignee.get("displayName") if assignee else None,
         "reporter": (fields.get("reporter") or {}).get("displayName"),
-        "employee_email": fields.get("customfield_10044"),
+        "employee_email": fields.get(JIRA_EMAIL_FIELD),
         "created": fields.get("created"),
         "updated": fields.get("updated"),
         "url": f"{site_url.rstrip('/')}/browse/{key}" if key else None,
     }
 
 
-@traceable(name="Jira Ticket Status Lookup", run_type="tool", tags=["smartdesk", "jira", "ticket-status"])
+@traceable(
+    name="Jira Ticket Status Lookup", run_type="tool", tags=["smartdesk", "jira", "ticket-status"]
+)
 def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     """Fetch one Jira issue by its key and return its current status and metadata."""
     if not session:
-        raise PermissionError("Jira is not connected. Select Connect Jira and authorize your account first.")
+        raise PermissionError(
+            "Jira is not connected. Select Connect Jira and authorize your account first."
+        )
     issue_key = (issue_key or "").strip().upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", issue_key):
         raise ValueError("Enter a valid Jira ticket key, for example SD-123.")
-    url = (f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
-           f"/rest/api/3/issue/{issue_key}")
+    url = f"https://api.atlassian.com/ex/jira/{session['cloud_id']}/rest/api/3/issue/{issue_key}"
     response = _jira_read_request(
-        "GET", url, params={"fields": "summary,description,status,priority,issuetype,assignee,created,updated"},
-        headers=_jira_headers(session), timeout=30,
+        "GET",
+        url,
+        params={"fields": "summary,description,status,priority,issuetype,assignee,created,updated"},
+        headers=_jira_headers(session),
+        timeout=30,
     )
     if response.status_code == 404:
-        raise ValueError(f"Jira ticket {issue_key} was not found or is not visible to the connected account.")
+        raise ValueError(
+            f"Jira ticket {issue_key} was not found or is not visible to the connected account."
+        )
     if not response.ok:
-        raise RuntimeError(f"Jira status lookup failed (HTTP {response.status_code}): {response.text[:500]}")
+        raise RuntimeError(
+            f"Jira status lookup failed (HTTP {response.status_code}): {response.text[:500]}"
+        )
     return _format_issue(response.json(), session.get("site_url", ""))
 
 
@@ -239,10 +258,7 @@ def _extract_adf_text(value: Any) -> str:
         return value
 
     if isinstance(value, list):
-        return "\n".join(
-            text for item in value
-            if (text := _extract_adf_text(item))
-        )
+        return "\n".join(text for item in value if (text := _extract_adf_text(item)))
 
     if isinstance(value, dict):
         parts = []
@@ -260,11 +276,12 @@ def _extract_adf_text(value: Any) -> str:
     return ""
 
 
-@traceable(name="Jira Ticket Details and Comments", run_type="tool", tags=["smartdesk", "jira", "ticket-details"])
-def get_ticket_details(
-    session: dict,
-    issue_key: str
-) -> dict[str, Any]:
+@traceable(
+    name="Jira Ticket Details and Comments",
+    run_type="tool",
+    tags=["smartdesk", "jira", "ticket-details"],
+)
+def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
     """Retrieve complete Jira ticket details and support-team comments."""
 
     if not session:
@@ -275,10 +292,7 @@ def get_ticket_details(
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", issue_key):
         raise ValueError("Enter a valid Jira ticket key, e.g. SD-123.")
 
-    base_url = (
-        f"https://api.atlassian.com/ex/jira/"
-        f"{session['cloud_id']}"
-    )
+    base_url = f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
 
     headers = _jira_headers(session)
 
@@ -286,29 +300,29 @@ def get_ticket_details(
     issue_url = f"{base_url}/rest/api/3/issue/{issue_key}"
 
     response = _jira_read_request(
-        "GET", issue_url,
-        params={"fields": ("summary,description,status,priority,issuetype,assignee,reporter,created,updated,resolutiondate,labels")},
-        headers=headers, timeout=30,
+        "GET",
+        issue_url,
+        params={
+            "fields": (
+                "summary,description,status,priority,issuetype,assignee,reporter,created,updated,resolutiondate,labels"
+            )
+        },
+        headers=headers,
+        timeout=30,
     )
 
     if response.status_code == 404:
-        raise ValueError(
-            f"Ticket {issue_key} was not found or is not accessible."
-        )
+        raise ValueError(f"Ticket {issue_key} was not found or is not accessible.")
 
     if not response.ok:
-        raise RuntimeError(
-            f"Jira ticket retrieval failed: {response.text[:500]}"
-        )
+        raise RuntimeError(f"Jira ticket retrieval failed: {response.text[:500]}")
 
     issue = response.json()
     fields = issue.get("fields", {}) or {}
 
     ticket = _format_issue(issue, session.get("site_url", ""))
 
-    ticket["description"] = _extract_adf_text(
-        fields.get("description")
-    )
+    ticket["description"] = _extract_adf_text(fields.get("description"))
 
     ticket["resolved"] = fields.get("resolutiondate")
     ticket["labels"] = fields.get("labels", [])
@@ -317,14 +331,14 @@ def get_ticket_details(
     ticket["reporter"] = reporter.get("displayName")
 
     # Retrieve comments separately.
-    comments_url = (
-        f"{base_url}/rest/api/3/issue/{issue_key}/comment"
-    )
+    comments_url = f"{base_url}/rest/api/3/issue/{issue_key}/comment"
 
     comments_response = _jira_read_request(
-        "GET", comments_url,
+        "GET",
+        comments_url,
         params={"maxResults": 100, "orderBy": "-created"},
-        headers=headers, timeout=30,
+        headers=headers,
+        timeout=30,
     )
 
     comments = []
@@ -333,22 +347,23 @@ def get_ticket_details(
         for comment in comments_response.json().get("comments", []):
             author = comment.get("author") or {}
 
-            comments.append({
-                "id": comment.get("id"),
-                "author": author.get("displayName", "Unknown"),
-                "created": comment.get("created"),
-                "body": _extract_adf_text(comment.get("body")),
-                "from_support": (
-                    author.get("accountType") == "atlassian"
-                    or author.get("accountId") != reporter.get("accountId")
-                ),
-            })
+            comments.append(
+                {
+                    "id": comment.get("id"),
+                    "author": author.get("displayName", "Unknown"),
+                    "created": comment.get("created"),
+                    "body": _extract_adf_text(comment.get("body")),
+                    "from_support": (
+                        author.get("accountType") == "atlassian"
+                        or author.get("accountId") != reporter.get("accountId")
+                    ),
+                }
+            )
 
         ticket["comments_error"] = None
     else:
         ticket["comments_error"] = (
-            f"Unable to retrieve Jira comments: "
-            f"HTTP {comments_response.status_code}"
+            f"Unable to retrieve Jira comments: HTTP {comments_response.status_code}"
         )
 
     ticket["comments"] = comments
@@ -368,10 +383,7 @@ def _search_issues_by_jql(
             "Jira is not connected. Select Connect Jira and authorize your account first."
         )
 
-    url = (
-        f"https://api.atlassian.com/ex/jira/{session['cloud_id']}"
-        "/rest/api/3/search/jql"
-    )
+    url = f"https://api.atlassian.com/ex/jira/{session['cloud_id']}/rest/api/3/search/jql"
     page_size = 100
     limit = max(1, min(int(max_results), 1000))
     results: list[dict[str, Any]] = []
@@ -382,8 +394,16 @@ def _search_issues_by_jql(
             "jql": jql,
             "maxResults": min(page_size, limit - len(results)),
             "fields": [
-                "summary", "description", "status", "priority", "issuetype",
-                "assignee", "reporter", "created", "updated", "customfield_10044",
+                "summary",
+                "description",
+                "status",
+                "priority",
+                "issuetype",
+                "assignee",
+                "reporter",
+                "created",
+                "updated",
+                JIRA_EMAIL_FIELD,
             ],
         }
         if next_page_token:
@@ -401,10 +421,7 @@ def _search_issues_by_jql(
 
         data = response.json()
         page_issues = data.get("issues", []) or []
-        results.extend(
-            _format_issue(issue, session.get("site_url", ""))
-            for issue in page_issues
-        )
+        results.extend(_format_issue(issue, session.get("site_url", "")) for issue in page_issues)
         next_page_token = data.get("nextPageToken")
         if data.get("isLast") is True or not next_page_token or not page_issues:
             break
@@ -412,7 +429,11 @@ def _search_issues_by_jql(
     return results[:limit]
 
 
-@traceable(name="Jira Employee Ticket Search", run_type="retriever", tags=["smartdesk", "jira", "email-ticket-search"])
+@traceable(
+    name="Jira Employee Ticket Search",
+    run_type="retriever",
+    tags=["smartdesk", "jira", "email-ticket-search"],
+)
 def get_employee_tickets(
     session: dict,
     employee_email: str,
@@ -433,7 +454,11 @@ def get_employee_tickets(
     return _search_issues_by_jql(session, jql, max_results=max_results)
 
 
-@traceable(name="Jira Issue Description Search", run_type="retriever", tags=["smartdesk", "jira", "issue-search"])
+@traceable(
+    name="Jira Issue Description Search",
+    run_type="retriever",
+    tags=["smartdesk", "jira", "issue-search"],
+)
 def search_tickets_by_query(
     session: dict,
     query: str,
@@ -442,9 +467,10 @@ def search_tickets_by_query(
     """Find existing Jira issues whose indexed text matches a user's issue query."""
     query = (query or "").strip()
     if len(query) < 3:
-        raise ValueError("Please provide at least three characters describing the issue to search Jira.")
+        raise ValueError(
+            "Please provide at least three characters describing the issue to search Jira."
+        )
     # Escape JQL string literals to prevent user text from changing the query structure.
     escaped_query = query.replace("\\", "\\\\").replace('"', '\\"')
     jql = f'text ~ "{escaped_query}" ORDER BY created DESC'
     return _search_issues_by_jql(session, jql, max_results=max_results)
-

@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from openai import OpenAI
 
 # ── Load project-root .env ────────────────────────────────────
 # config.py is in backend/; the shared .env is in the project root.
@@ -20,12 +22,19 @@ load_dotenv(ENV_FILE, override=False)
 
 # LangSmith tracing is opt-in. Keep trace payloads hidden by default because
 # SmartDesk handles employee emails, ticket descriptions and Jira session data.
-LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "false").strip().lower() in {"1", "true", "yes", "on"}
+LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY", "").strip()
 LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "").strip()
 if LANGSMITH_TRACING and not LANGSMITH_API_KEY:
     # Do not prevent the application from starting when tracing is misconfigured.
-    print("WARNING: LANGSMITH_TRACING is enabled but LANGSMITH_API_KEY is missing; tracing disabled.")
+    print(
+        "WARNING: LANGSMITH_TRACING is enabled but LANGSMITH_API_KEY is missing; tracing disabled."
+    )
     LANGSMITH_TRACING = False
     os.environ["LANGSMITH_TRACING"] = "false"
 else:
@@ -37,8 +46,6 @@ os.environ.setdefault("LANGSMITH_HIDE_INPUTS", "true")
 os.environ.setdefault("LANGSMITH_HIDE_OUTPUTS", "true")
 os.environ.setdefault("LANGSMITH_PROJECT", "")
 
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from openai import OpenAI
 
 # ── Logger ───────────────────────────────────────────────────
 def get_logger(name: str) -> logging.Logger:
@@ -47,12 +54,14 @@ def get_logger(name: str) -> logging.Logger:
     if not logger.handlers:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(
-            logging.Formatter("%(asctime)s | %(name)-18s | %(levelname)-7s | %(message)s",
-                              datefmt="%H:%M:%S")
+            logging.Formatter(
+                "%(asctime)s | %(name)-18s | %(levelname)-7s | %(message)s", datefmt="%H:%M:%S"
+            )
         )
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     return logger
+
 
 logger = get_logger("config")
 

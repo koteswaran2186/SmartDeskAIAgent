@@ -3,10 +3,10 @@
 The existing collection is reused. Documents are upserted with stable IDs, so
 running this module again refreshes records without deleting the collection.
 """
+
 from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 from pathlib import Path
@@ -60,7 +60,9 @@ def _resolve_dataset_files() -> list[Path]:
         else:
             logger.warning(
                 "Dataset not found (%s). Looked for: %s in %s",
-                logical_name, ", ".join(candidates), DATASET_DIR,
+                logical_name,
+                ", ".join(candidates),
+                DATASET_DIR,
             )
     return resolved
 
@@ -91,10 +93,7 @@ def _record_document(
 
     category_text = _safe_text(category) or "General"
     page_content = (
-        f"Source: {source_name}\n"
-        f"Category: {category_text}\n"
-        f"Question: {question}\n"
-        f"Answer: {answer}"
+        f"Source: {source_name}\nCategory: {category_text}\nQuestion: {question}\nAnswer: {answer}"
     )
     metadata: dict[str, Any] = {
         "source": source_name,
@@ -129,9 +128,7 @@ def create_documents(data: Any, source_name: str) -> tuple[list[Document], list[
             answer = item.get("Answer", item.get("answer", ""))
 
             # IT support history records are examples, not policy statements.
-            if not question and not answer and (
-                "subject" in item or "description" in item
-            ):
+            if not question and not answer and ("subject" in item or "description" in item):
                 question = item.get("subject", "")
                 answer = item.get("description", "")
                 record_type = "it_support_ticket"
@@ -145,14 +142,17 @@ def create_documents(data: Any, source_name: str) -> tuple[list[Document], list[
                 extra = {}
 
             record_id = (
-                item.get("ID") or item.get("id") or item.get("ticketId")
-                or item.get("ticket_id") or f"record_{index}"
+                item.get("ID")
+                or item.get("id")
+                or item.get("ticketId")
+                or item.get("ticket_id")
+                or f"record_{index}"
             )
             doc = _record_document(
                 source_name=source_name,
                 record_id=record_id,
-                question=question,
-                answer=answer,
+                question=item.get("question") or item.get("Question") or "",
+                answer=item.get("answer") or item.get("Answer") or "",
                 category=item.get("Category", item.get("category", "General")),
                 record_type=record_type,
                 extra=extra,
@@ -175,8 +175,8 @@ def create_documents(data: Any, source_name: str) -> tuple[list[Document], list[
                 doc = _record_document(
                     source_name=source_name,
                     record_id=record_id,
-                    question=item.get("question", item.get("Question", "")),
-                    answer=item.get("answer", item.get("Answer", "")),
+                    question=item.get("question", item.get("Question", "")) or "",
+                    answer=item.get("answer", item.get("Answer", "")) or "",
                     category=category_name,
                 )
                 add(doc, record_id)
@@ -207,7 +207,9 @@ def load_all_files(batch_size: int = 100) -> int:
 
     logger.info(
         "Ingestion complete: processed=%d, collection_count=%d, by_source=%s",
-        total, vector_db._collection.count(), per_source,
+        total,
+        vector_db._collection.count(),
+        per_source,
     )
     return total
 

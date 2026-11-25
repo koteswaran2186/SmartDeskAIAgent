@@ -1,8 +1,12 @@
 """Small bounded retry utility for transient dependency failures."""
+
 from __future__ import annotations
+
 import random
 import time
-from typing import Callable, TypeVar
+from collections.abc import Callable
+from typing import TypeVar
+
 import requests
 
 T = TypeVar("T")
@@ -21,8 +25,12 @@ def is_transient_error(exc: BaseException) -> bool:
 
 
 def retry_call(
-    operation: Callable[[], T], *, name: str, attempts: int = 3,
-    base_delay: float = 0.6, max_delay: float = 4.0,
+    operation: Callable[[], T],
+    *,
+    name: str,
+    attempts: int = 3,
+    base_delay: float = 0.6,
+    max_delay: float = 4.0,
     retry_if: Callable[[BaseException], bool] = is_transient_error,
 ) -> T:
     """Retry transient failures with exponential backoff and jitter.

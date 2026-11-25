@@ -3,13 +3,14 @@
 Ticket creation remains confirmation-gated in agent_service.py. These tools
 expose read/search operations and Jira lookup without bypassing that workflow.
 """
+
 from __future__ import annotations
 
 from langchain_core.tools import tool
 
 from backend.config import get_logger
-from backend.rag import ask_knowledge_base
 from backend.jira_service import get_employee_tickets, get_ticket_details
+from backend.rag import ask_knowledge_base
 
 logger = get_logger("backend.tools")
 
@@ -42,6 +43,7 @@ def build_jira_ticket_status_tool(session: dict):
     The OAuth session is deliberately captured server-side rather than exposed
     as a model/tool argument. The agent only supplies the Jira issue key.
     """
+
     @tool("get_jira_ticket_status")
     def get_jira_ticket_status(issue_key: str) -> dict:
         """Get the latest Jira ticket status, assignee, priority, dates, description and comments by issue key (for example SD-123)."""

@@ -4,16 +4,19 @@ Trace payloads are deliberately redacted. LangSmith records run structure,
 run names, tags, timing, errors and provider usage metadata without storing
 employee messages, emails, Jira sessions, ticket descriptions or KB content.
 """
+
 from __future__ import annotations
 
 import os
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 try:
     from langsmith import traceable as _langsmith_traceable
+
     LANGSMITH_SDK_AVAILABLE = True
 except ImportError:  # Keep SmartDesk operational until the optional SDK is installed.
-    _langsmith_traceable = None
+    _ls_traceable: Any = None
     LANGSMITH_SDK_AVAILABLE = False
 
 
@@ -28,13 +31,15 @@ def _redacted_outputs(_outputs: Any) -> dict[str, str]:
 def traceable(
     *,
     name: str,
-    run_type: str = "chain",
+    run_type: Any = "chain",
     tags: list[str] | None = None,
 ) -> Callable:
     """Create a traceable decorator that never records raw function payloads."""
     if not LANGSMITH_SDK_AVAILABLE:
+
         def no_op_decorator(function: Callable) -> Callable:
             return function
+
         return no_op_decorator
 
     return _langsmith_traceable(
