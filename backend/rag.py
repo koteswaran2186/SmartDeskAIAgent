@@ -11,6 +11,7 @@ import math
 import os
 import re
 from collections import Counter
+from threading import RLock
 from typing import Any, cast
 
 from langchain_core.documents import Document
@@ -83,45 +84,85 @@ BM25_K1 = float(os.getenv("RAG_BM25_K1", "1.5"))
 BM25_B = float(os.getenv("RAG_BM25_B", "0.75"))
 RRF_CONSTANT = max(1, int(os.getenv("RAG_RRF_CONSTANT", "60")))
 
+_BM25_LOCK = RLock()
+_BM25_CACHE: dict[str, Any] = {
+    "count": -1,
+    "documents": [],
+    "doc_lengths": [],
+    "average_length": 1.0,
+    "document_frequency": Counter(),
+    "term_frequencies": [],
+}
+
+
+def invalidate_bm25_cache() -> None:
+    """Clear the in-memory BM25 index so the next query rebuilds it."""
+    with _BM25_LOCK:
+        _BM25_CACHE["count"] = -1
+
+
+def _get_bm25_index() -> dict[str, Any]:
+    """Return cached BM25 corpus and term frequencies, rebuilding only when collection count changes."""
+    current_count = int(vector_db._collection.count())
+    with _BM25_LOCK:
+        if _BM25_CACHE["count"] == current_count and _BM25_CACHE["documents"]:
+            return _BM25_CACHE
+
+        payload = vector_db._collection.get(include=["documents", "metadatas"])
+        contents = payload.get("documents") or []
+        metadatas = payload.get("metadatas") or []
+
+        documents: list[Document] = []
+        tokenized: list[list[str]] = []
+        for index, content in enumerate(contents):
+            if not content:
+                continue
+            metadata = metadatas[index] if index < len(metadatas) else {}
+            doc = Document(page_content=content, metadata=metadata or {})
+            documents.append(doc)
+            tokenized.append(_tokens(content))
+
+        doc_lengths = [len(tokens) for tokens in tokenized]
+        average_length = sum(doc_lengths) / max(1, len(doc_lengths))
+        document_frequency: Counter[str] = Counter()
+        term_frequencies: list[Counter[str]] = []
+        for tokens in tokenized:
+            freqs = Counter(tokens)
+            term_frequencies.append(freqs)
+            document_frequency.update(freqs.keys())
+
+        _BM25_CACHE.update(
+            {
+                "count": current_count,
+                "documents": documents,
+                "doc_lengths": doc_lengths,
+                "average_length": average_length,
+                "document_frequency": document_frequency,
+                "term_frequencies": term_frequencies,
+            }
+        )
+        return _BM25_CACHE
+
 
 def _tokens(text: str) -> list[str]:
     """Simple, dependency-free lexical tokenizer for BM25."""
     return re.findall(r"[a-z0-9][a-z0-9_'-]*", (text or "").lower())
 
 
-def _load_collection_documents() -> list[Document]:
-    """Read the current Chroma collection for lexical BM25 scoring."""
-    payload = vector_db._collection.get(include=["documents", "metadatas"])
-    contents = payload.get("documents") or []
-    metadatas = payload.get("metadatas") or []
-    documents: list[Document] = []
-    for index, content in enumerate(contents):
-        if not content:
-            continue
-        metadata = metadatas[index] if index < len(metadatas) else {}
-        documents.append(Document(page_content=content, metadata=metadata or {}))
-    return documents
-
-
-def _bm25_rank(question: str, documents: list[Document], limit: int) -> list[tuple[int, float]]:
-    """Return BM25-ranked document indexes and scores."""
+def _bm25_rank(question: str, index_data: dict[str, Any], limit: int) -> list[tuple[int, float]]:
+    """Score query terms against the cached BM25 index."""
     query_terms = _tokens(question)
+    documents: list[Document] = index_data["documents"]
     if not query_terms or not documents:
         return []
 
-    tokenized = [_tokens(doc.page_content) for doc in documents]
-    doc_lengths = [len(tokens) for tokens in tokenized]
-    average_length = sum(doc_lengths) / max(1, len(doc_lengths))
-
-    document_frequency: Counter[str] = Counter()
-    term_frequencies: list[Counter[str]] = []
-    for tokens in tokenized:
-        frequencies = Counter(tokens)
-        term_frequencies.append(frequencies)
-        document_frequency.update(frequencies.keys())
-
+    doc_lengths: list[int] = index_data["doc_lengths"]
+    average_length: float = index_data["average_length"]
+    document_frequency: Counter[str] = index_data["document_frequency"]
+    term_frequencies: list[Counter[str]] = index_data["term_frequencies"]
     total_docs = len(documents)
     query_frequency = Counter(query_terms)
+
     scored: list[tuple[int, float]] = []
     for index, frequencies in enumerate(term_frequencies):
         length = doc_lengths[index]
@@ -131,7 +172,6 @@ def _bm25_rank(question: str, documents: list[Document], limit: int) -> list[tup
             if not tf:
                 continue
             df = document_frequency.get(term, 0)
-            # BM25's positive IDF variant.
             idf = math.log(1.0 + (total_docs - df + 0.5) / (df + 0.5))
             denominator = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * length / max(1.0, average_length))
             score += idf * (tf * (BM25_K1 + 1.0) / denominator) * query_count
@@ -198,8 +238,9 @@ def retrieve_knowledge(
         except Exception:
             logger.exception("Chroma dense search failed.")
 
-    corpus = _load_collection_documents()
-    lexical_results = _bm25_rank(question, corpus, candidate_k)
+    bm25_index = _get_bm25_index()
+    corpus = bm25_index["documents"]
+    lexical_results = _bm25_rank(question, bm25_index, candidate_k)
 
     # Stable identity for deduplication across dense and lexical result sets.
     def doc_key(doc: Document) -> tuple[str, str, str]:

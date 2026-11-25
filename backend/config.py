@@ -66,10 +66,13 @@ def get_logger(name: str) -> logging.Logger:
 logger = get_logger("config")
 
 # ── Validate API key ────────────────────────────────────────
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
-if not OPENAI_API_KEY or OPENAI_API_KEY.startswith("sk-your"):
-    logger.error("OPENAI_API_KEY is missing. Copy .env.example → .env and add your key.")
-    sys.exit(1)
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+if not OPENAI_API_KEY:
+    raise RuntimeError("OPENAI_API_KEY is not set. Add it to the project-root .env file.")
+
+LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "").strip()
+if LANGSMITH_PROJECT:
+    os.environ["LANGSMITH_PROJECT"] = LANGSMITH_PROJECT
 
 # ── Clients ──────────────────────────────────────────────────
 openai_client = OpenAI(api_key=OPENAI_API_KEY)
