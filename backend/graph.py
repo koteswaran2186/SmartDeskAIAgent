@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 import time
-from threading import RLock
 from typing import Any, Literal, TypedDict, cast
 
 from langchain_core.prompts import ChatPromptTemplate
@@ -22,7 +21,14 @@ from backend.jira_service import (
 )
 from backend.rag import ask_knowledge_base
 from backend.retry import retry_call
-from backend.session_store import session_store
+from backend.session_store import (
+    _clear_pending_ticket,
+    _get_completed_ticket,
+    _get_pending_ticket,
+    _set_completed_ticket,
+    _set_pending_ticket,
+    session_store,
+)
 from backend.tools import build_jira_ticket_status_tool
 from backend.tracing import traceable
 
@@ -149,11 +155,7 @@ def _explain_ticket_data(question: str, data: Any) -> str:
 
 
 # Ticket HITL state remains separate; conversation memory is stored in Redis.
-_PENDING: dict[str, dict[str, Any]] = {}
-_COMPLETED: dict[str, dict[str, Any]] = {}
-_SESSION_TTL_SECONDS = int(os.getenv("SMARTDESK_SESSION_TTL_SECONDS", "86400"))
 _SESSION_MAX_MESSAGES = int(os.getenv("SMARTDESK_SESSION_MAX_MESSAGES", "12"))
-_TICKET_LOCK = RLock()
 _EMAIL_PATTERN = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
 
 
@@ -326,9 +328,9 @@ def _prepare_ticket(
     }
     if not pending["summary"] or not pending["description"]:
         raise ValueError("The ticket draft did not contain a summary and description")
-    with _TICKET_LOCK:
-        _COMPLETED.pop(conversation_id, None)
-        _PENDING[conversation_id] = pending
+    if not pending["summary"] or not pending["description"]:
+        raise ValueError("The ticket draft did not contain a summary and description")
+    _set_pending_ticket(conversation_id, pending)
     return _preview_payload(conversation_id, pending)
 
 
@@ -430,99 +432,106 @@ def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
 
 def _confirmation_node(state: SmartDeskState) -> dict:
     conversation_id = state["conversation_id"]
-    with _TICKET_LOCK:
-        if conversation_id in _COMPLETED:
-            return {"response": _COMPLETED[conversation_id]}
-        pending = _PENDING.get(conversation_id)
-        if not pending:
-            return {
-                "response": {
-                    "type": "no_pending_ticket",
-                    "message": "There is no pending ticket to confirm. Please submit your question again.",
-                }
-            }
-        decision = state.get("confirm_ticket")
-        if pending.get("creating"):
-            return {
-                "response": {
-                    "type": "ticket_creation_in_progress",
-                    "message": "Your Jira ticket is currently being submitted. Please wait for the result.",
-                }
-            }
-        email = state.get("employee_email")
-        if email:
-            pending["employee_email"] = email.strip().lower()
-        description_override = (state.get("ticket_description_override") or "").strip()
-        supplied_fields = state.get("ticket_fields") or {}
-        for field in (
-            "summary",
-            "description",
-            "employee_id",
-            "employee_email",
-            "priority",
-            "labels",
-        ):
-            if field in supplied_fields and supplied_fields[field] is not None:
-                pending[field] = supplied_fields[field]
-        if description_override:
-            pending["description"] = description_override
-        if decision is False:
-            _PENDING.pop(conversation_id, None)
-            response = {
-                "type": "ticket_cancelled",
-                "requires_confirmation": False,
-                "message": "The ticket request has been cancelled. No Jira ticket was created.",
-            }
-            _COMPLETED[conversation_id] = response
-            return {"response": response}
-        if decision is not True:
-            return {"response": _preview_payload(conversation_id, pending)}
-        # Validate every required field on the server as well as in the UI.
-        # Never call Jira unless all required values are present and valid.
-        required_fields = {
-            "summary": "Issue summary is required.",
-            "description": "Issue description is required.",
-            "employee_id": "Employee ID is required.",
-            "employee_email": "Employee email is required.",
-        }
-        field_errors = {
-            field: message
-            for field, message in required_fields.items()
-            if not str(pending.get(field) or "").strip()
-        }
-        import re
+    completed_response = _get_completed_ticket(conversation_id)
+    if completed_response:
+        return {"response": completed_response}
 
-        email_value = str(pending.get("employee_email") or "").strip()
-        if email_value and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email_value):
-            field_errors["employee_email"] = "Enter a valid employee email address."
-        if field_errors:
-            preview = _preview_payload(conversation_id, pending)
-            preview["field_errors"] = field_errors
-            preview["message"] = (
-                "Please complete or correct the highlighted required fields before creating the Jira ticket."
-            )
-            return {"response": preview}
-        if not state.get("jira_session"):
-            # The Jira session may have expired between preview and confirmation.
-            # Discard the draft and require a fresh request after Jira is connected.
-            with _TICKET_LOCK:
-                _PENDING.pop(conversation_id, None)
-                _COMPLETED.pop(conversation_id, None)
-            return {
-                "response": {
-                    "type": "jira_not_connected",
-                    "requires_confirmation": False,
-                    "message": "Connect your Jira account and then submit a new Jira ticket request for your support request.",
-                }
+    pending = _get_pending_ticket(conversation_id)
+    if not pending:
+        return {
+            "response": {
+                "type": "no_pending_ticket",
+                "message": "There is no pending ticket to confirm. Please submit your question again.",
             }
-        # Reserve the pending record while the network request is in progress to avoid double submissions.
-        pending["creating"] = True
+        }
+    decision = state.get("confirm_ticket")
+    if pending.get("creating"):
+        return {
+            "response": {
+                "type": "ticket_creation_in_progress",
+                "message": "Your Jira ticket is currently being submitted. Please wait for the result.",
+            }
+        }
+    email = state.get("employee_email")
+    if email:
+        pending["employee_email"] = email.strip().lower()
+    description_override = (state.get("ticket_description_override") or "").strip()
+    supplied_fields = state.get("ticket_fields") or {}
+    for field in ("summary", "description", "employee_id", "employee_email", "priority", "labels"):
+        if field in supplied_fields and supplied_fields[field] is not None:
+            pending[field] = supplied_fields[field]
+    if description_override:
+        pending["description"] = description_override
+
+    if decision is False:
+        response = {
+            "type": "ticket_cancelled",
+            "requires_confirmation": False,
+            "message": "The ticket request has been cancelled. No Jira ticket was created.",
+        }
+        _set_completed_ticket(conversation_id, response)
+        return {"response": response}
+    if decision is not True:
+        return {"response": _preview_payload(conversation_id, pending)}
+    # Validate every required field on the server as well as in the UI.
+    # Never call Jira unless all required values are present and valid.
+    required_fields = {
+        "summary": "Issue summary is required.",
+        "description": "Issue description is required.",
+        "employee_id": "Employee ID is required.",
+        "employee_email": "Employee email is required.",
+    }
+    field_errors = {
+        field: message
+        for field, message in required_fields.items()
+        if not str(pending.get(field) or "").strip()
+    }
+
+    email_value = str(pending.get("employee_email") or "").strip()
+    if email_value and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email_value):
+        field_errors["employee_email"] = "Enter a valid employee email address."
+    if field_errors:
+        preview = _preview_payload(conversation_id, pending)
+        preview["field_errors"] = field_errors
+        preview["message"] = (
+            "Please complete or correct the highlighted required fields before creating the Jira ticket."
+        )
+        return {"response": preview}
+    jira_session = state.get("jira_session")
+    if not jira_session:
+        _clear_pending_ticket(conversation_id)
+        return {
+            "response": {
+                "type": "jira_not_connected",
+                "requires_confirmation": False,
+                "message": "Connect your Jira account and then submit a new Jira ticket request for your support request.",
+            }
+        }
+    already_creating = False
+
+    def mark_creating(memory: dict[str, Any]) -> dict[str, Any]:
+        nonlocal already_creating
+        current = memory.get("pending_ticket")
+        if not isinstance(current, dict) or current.get("creating"):
+            already_creating = True
+            return memory
+        current.update(pending)
+        current["creating"] = True
+        memory["pending_ticket"] = current
+        return memory
+
+    session_store.update(conversation_id, mark_creating)
+    if already_creating:
+        return {
+            "response": {
+                "type": "ticket_creation_in_progress",
+                "message": "Your Jira ticket is currently being submitted. Please wait for the result.",
+            }
+        }
+
     try:
         # Duplicate guard runs after explicit user confirmation and immediately
-        # before Jira create. A match blocks creation and returns the real issue key.
-        jira_session = state.get("jira_session")
-        if not jira_session:
-            raise ValueError("Jira session is required for ticket creation.")
+        # before Jira create. A match blocks creation and returns the real issue key
         duplicate = _find_duplicate_ticket(jira_session, pending)
         if duplicate:
             existing_key = duplicate.get("key")
@@ -539,9 +548,7 @@ def _confirmation_node(state: SmartDeskState) -> dict:
             }
             if site_url and existing_key:
                 duplicate_payload["duplicate_ticket"]["url"] = f"{site_url}/browse/{existing_key}"
-            with _TICKET_LOCK:
-                _PENDING.pop(conversation_id, None)
-                _COMPLETED[conversation_id] = duplicate_payload
+            _set_completed_ticket(conversation_id, duplicate_payload)
             return {"response": duplicate_payload}
 
         ticket: dict[str, Any] = create_ticket(
@@ -585,15 +592,18 @@ def _confirmation_node(state: SmartDeskState) -> dict:
             "ticket": ticket,
             "message": f"Your Jira support ticket {ticket.get('key')} has been created successfully.",
         }
-        with _TICKET_LOCK:
-            _PENDING.pop(conversation_id, None)
-            _COMPLETED[conversation_id] = response
+        _set_completed_ticket(conversation_id, response)
         return {"response": response}
     except Exception as exc:
         logger.exception("Jira ticket creation failed for conversation %s", conversation_id)
-        with _TICKET_LOCK:
-            if conversation_id in _PENDING:
-                _PENDING[conversation_id].pop("creating", None)
+
+        def clear_creating(memory: dict[str, Any]) -> dict[str, Any]:
+            current = memory.get("pending_ticket")
+            if isinstance(current, dict):
+                current.pop("creating", None)
+            return memory
+
+        session_store.update(conversation_id, clear_creating)
         error_text = str(exc)
         ambiguous = (
             "may already have been created" in error_text.lower()
@@ -701,16 +711,12 @@ def explicit_ticket_node(state: SmartDeskState) -> dict:
     conversation_id = state["conversation_id"]
     if not state.get("jira_session"):
         # Do not leave a pending draft behind while the employee connects Jira.
-        with _TICKET_LOCK:
-            _PENDING.pop(conversation_id, None)
-            _COMPLETED.pop(conversation_id, None)
-        return {
-            "response": {
-                "type": "jira_not_connected",
-                "requires_confirmation": False,
-                "message": "Connect your Jira account and then submit a new Jira ticket request for your support request.",
-            }
-        }
+        def update(memory: dict[str, Any]) -> dict[str, Any]:
+            memory.pop("pending_ticket", None)
+            memory.pop("completed_ticket", None)
+            return memory
+
+        session_store.update(conversation_id, update)
 
     # Explicit user request + active Jira session: show preview, then require confirmation.
     issue_context = _conversation_user_context(
@@ -767,7 +773,8 @@ def ticket_status_node(state: SmartDeskState) -> dict:
         message,
         re.IGNORECASE,
     ):
-        previous_result = _COMPLETED.get(state.get("conversation_id", ""), {})
+        conversation_id = state.get("conversation_id", "")
+        previous_result: dict[str, Any] = _get_completed_ticket(conversation_id) or {}
         previous_ticket = (
             previous_result.get("ticket", {})
             if previous_result.get("type") == "ticket_created"
@@ -873,7 +880,10 @@ def clarification_node(state: SmartDeskState) -> dict:
 def route_by_intent(state: SmartDeskState) -> str:
     # Continue a pending ticket flow when the employee supplies an email, even
     # though confirm_ticket remains None. Never rerun RAG for that follow-up.
-    if state.get("confirm_ticket") is not None or state.get("conversation_id") in _PENDING:
+    if (
+        state.get("confirm_ticket") is not None
+        or _get_pending_ticket(state.get("conversation_id", "")) is not None
+    ):
         return "confirmation"
 
     message = (state.get("message") or "").casefold()
@@ -989,7 +999,7 @@ def run_smartdesk_graph(
 
     # A confirmation/cancellation or a follow-up to a pending preview must
     # continue its existing HITL workflow without reclassifying the message.
-    has_pending_ticket = conversation_id in _PENDING
+    has_pending_ticket = _get_pending_ticket(conversation_id) is not None
     effective_intent = intent
     if confirm_ticket is None and not has_pending_ticket:
         # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.

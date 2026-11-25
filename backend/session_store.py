@@ -11,6 +11,60 @@ from typing import Any
 import redis
 from redis.exceptions import RedisError
 
+_HITL_PENDING_TTL_SECONDS = int(os.getenv("SMARTDESK_HITL_PENDING_TTL_SECONDS", "1800"))  # 30 mins
+_HITL_COMPLETED_TTL_SECONDS = int(
+    os.getenv("SMARTDESK_HITL_COMPLETED_TTL_SECONDS", "3600")
+)  # 1 hour
+
+
+def _get_pending_ticket(conversation_id: str) -> dict[str, Any] | None:
+    memory = session_store.get(conversation_id) or {}
+    pending = memory.get("pending_ticket")
+    if not isinstance(pending, dict):
+        return None
+    if time.time() - float(pending.get("created_at", 0)) > _HITL_PENDING_TTL_SECONDS:
+        _clear_pending_ticket(conversation_id)
+        return None
+    return pending
+
+
+def _set_pending_ticket(conversation_id: str, pending: dict[str, Any]) -> None:
+    pending_record = {**pending, "created_at": time.time()}
+
+    def update(memory: dict[str, Any]) -> dict[str, Any]:
+        memory.pop("completed_ticket", None)
+        memory["pending_ticket"] = pending_record
+        return memory
+
+    session_store.update(conversation_id, update)
+
+
+def _clear_pending_ticket(conversation_id: str) -> None:
+    def update(memory: dict[str, Any]) -> dict[str, Any]:
+        memory.pop("pending_ticket", None)
+        return memory
+
+    session_store.update(conversation_id, update)
+
+
+def _get_completed_ticket(conversation_id: str) -> dict[str, Any] | None:
+    memory = session_store.get(conversation_id) or {}
+    completed = memory.get("completed_ticket")
+    if not isinstance(completed, dict):
+        return None
+    if time.time() - float(completed.get("completed_at", 0)) > _HITL_COMPLETED_TTL_SECONDS:
+        return None
+    return completed.get("response")
+
+
+def _set_completed_ticket(conversation_id: str, response: dict[str, Any]) -> None:
+    def update(memory: dict[str, Any]) -> dict[str, Any]:
+        memory.pop("pending_ticket", None)
+        memory["completed_ticket"] = {"response": response, "completed_at": time.time()}
+        return memory
+
+    session_store.update(conversation_id, update)
+
 
 class RedisSessionStore:
     def __init__(self) -> None:
