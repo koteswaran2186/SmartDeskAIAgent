@@ -553,23 +553,9 @@ function AssistantContent({ payload }) {
           </p>
         </div>
       )}
-      {payload?.type === "ticket_status" &&
-        Array.isArray(payload.tickets) &&
-        payload.tickets.length > 0 && (
-          <div className="ticket-status-results">
-            <strong>Jira Tickets</strong>
-            <p>{payload.message}</p>
-            <TicketSelection
-              tickets={payload.tickets}
-              onView={(key) => payload.onViewTicket?.(key)}
-            />
-          </div>
-        )}
-
       {payload?.type === "ticket_details" && payload.ticket && (
         <div className="ticket-details-results">
           <strong>Ticket Details</strong>
-
           <TicketDetails
             ticket={payload.ticket}
           />
