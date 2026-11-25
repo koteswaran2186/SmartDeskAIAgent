@@ -50,11 +50,8 @@ Intent = Literal["knowledge", "create_ticket", "ticket_status", "other"]
 # before the structured-output model is invoked. Calling llm.with_structured_output
 # directly with a dict causes: Invalid input type <class 'dict'>.
 ticket_draft_chain = TICKET_PROMPT | llm.with_structured_output(TicketDraft)
-
 query_intent_chain = QUERY_INTENT_PROMPT | llm.with_structured_output(QueryIntentDecision)
-
 ticket_explanation_chain = TICKET_EXPLANATION_PROMPT | llm.with_structured_output(TicketExplanation)
-
 
 def _explain_ticket_data(question: str, data: Any) -> str:
     """Generate a grounded natural-language explanation of actual Jira API results."""
@@ -330,7 +327,7 @@ def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
     return {**match, "duplicate_reason": decision.reason}
 
 
-def _confirmation_node(state: SmartDeskState) -> dict:
+def _confirmation_agent(state: SmartDeskState) -> dict:
     conversation_id = state["conversation_id"]
     completed_response = _get_completed_ticket(conversation_id)
     if completed_response:
@@ -523,11 +520,9 @@ def _confirmation_node(state: SmartDeskState) -> dict:
             }
         }
 
-
 contextual_query_chain = CONTEXTUAL_QUERY_PROMPT | llm.with_structured_output(ContextualQuery)
 
-
-def knowledge_node(state: SmartDeskState) -> dict:
+def knowledgeBase_agent(state: SmartDeskState) -> dict:
     """Answer from RAG, resolving follow-up references from the full recent dialogue."""
     message = state["message"]
     history = state.get("conversation_history", [])
@@ -591,7 +586,7 @@ def knowledge_node(state: SmartDeskState) -> dict:
     return {"rag_result": result, "response": response}
 
 
-def explicit_ticket_node(state: SmartDeskState) -> dict:
+def explicit_ticket_agent(state: SmartDeskState) -> dict:
     """Only prepare a ticket preview when Jira is already connected."""
     conversation_id = state["conversation_id"]
     if not state.get("jira_session"):
@@ -635,7 +630,7 @@ def _ticket_search_query(message: str) -> str:
     return query
 
 
-def ticket_status_node(state: SmartDeskState) -> dict:
+def ticket_status_agent(state: SmartDeskState) -> dict:
     """Look up a Jira key, list an employee's tickets, or search by issue text."""
     session = state.get("jira_session")
     if not session:
@@ -716,7 +711,6 @@ def ticket_status_node(state: SmartDeskState) -> dict:
                     ),
                 }
             }
-
         query = _ticket_search_query(message)
         if not query or len(query) < 3:
             return {
@@ -728,7 +722,6 @@ def ticket_status_node(state: SmartDeskState) -> dict:
                     ),
                 }
             }
-
         tickets = search_tickets_by_query(session, query, max_results=100)
         answer = _explain_ticket_data(
             f"Summarize Jira tickets matching this issue description: {query}",
@@ -836,10 +829,10 @@ def route_by_intent(state: SmartDeskState) -> str:
 
 def build_smartdesk_graph():
     graph = StateGraph(SmartDeskState)
-    graph.add_node("knowledge", knowledge_node)
-    graph.add_node("explicit_ticket", explicit_ticket_node)
-    graph.add_node("confirmation", _confirmation_node)
-    graph.add_node("ticket_status", ticket_status_node)
+    graph.add_node("knowledge", knowledgeBase_agent) # RAG over HR, ITSupport, Policy, Onboarding docs
+    graph.add_node("explicit_ticket", explicit_ticket_agent)
+    graph.add_node("confirmation", _confirmation_agent)
+    graph.add_node("ticket_status", ticket_status_agent)
     graph.add_node("other", clarification_node)
     graph.add_conditional_edges(
         START,

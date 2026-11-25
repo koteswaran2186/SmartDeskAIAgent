@@ -24,25 +24,20 @@ def _extract_email(message: str) -> str | None:
 def _get_employee_email(
     conversation_id: str, employee_email: str | None, message: str
 ) -> str | None:
-
     email = employee_email or _extract_email(message)
-
     with SESSION_LOCK:
         if email:
             email = email.strip().lower()
             EMPLOYEE_EMAILS[conversation_id] = email
         else:
             email = EMPLOYEE_EMAILS.get(conversation_id)
-
     return email
-
 
 class IntentDecision(BaseModel):
     intent: str = Field(description="One of: knowledge, create_ticket, ticket_status, other")
     ticket_summary: str | None = Field(
         default=None, description="Short summary if the user wants a ticket."
     )
-
 
 INTENT_PROMPT = """Classify the employee's latest message.
 Choose exactly one intent:
