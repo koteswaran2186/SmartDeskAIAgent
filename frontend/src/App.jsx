@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bot,
@@ -175,7 +175,7 @@ function StatusBadge({ status, category }) {
   );
 }
 
-function TicketSelection({ tickets, onView }) {
+function TicketSelection({ tickets}) {
   return (
     <div className="ticket-status-list">
       {tickets.map((ticket, index) => (
@@ -282,7 +282,6 @@ function TicketDetails({ ticket }) {
 }
 
 function AssistantContent({ payload }) {
-  const [selectedTicket, setSelectedTicket] = useState(null);
   const [ticketSummary, setTicketSummary] = useState(
     payload?.ticket_preview?.summary || "",
   );
@@ -597,7 +596,7 @@ export default function App() {
   });
   const [input, setInput] = useState("");
   const intent = "knowledge";
-  const [conversationId, setConversationId] = useState(newConversationId);
+  const [conversationId] = useState(newConversationId);
   const [messages, setMessages] = useState([]);
   const [busy, setBusy] = useState(false);
   const [health, setHealth] = useState({
