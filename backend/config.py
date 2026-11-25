@@ -9,7 +9,6 @@ import logging
 import os
 import sys
 from pathlib import Path
-
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from openai import OpenAI
@@ -19,7 +18,6 @@ from openai import OpenAI
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
 load_dotenv(ENV_FILE, override=False)
-
 # LangSmith tracing is opt-in. Keep trace payloads hidden by default because
 # SmartDesk handles employee emails, ticket descriptions and Jira session data.
 LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "false").strip().lower() in {
@@ -61,7 +59,6 @@ def get_logger(name: str) -> logging.Logger:
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     return logger
-
 
 logger = get_logger("config")
 
