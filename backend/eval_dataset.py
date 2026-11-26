@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+
+from dotenv import load_dotenv
 from langsmith import Client
 
 SMARTDESK_DATASET_NAME = "SmartDesk-Comprehensive-Eval-v1"
@@ -156,9 +159,6 @@ def load_dataset_to_langsmith(
 
 
 if __name__ == "__main__":
-    from pathlib import Path
-    from dotenv import load_dotenv
-
     PROJECT_ROOT = Path(__file__).resolve().parent.parent
     load_dotenv(PROJECT_ROOT / ".env", override=True)
     load_dataset_to_langsmith()

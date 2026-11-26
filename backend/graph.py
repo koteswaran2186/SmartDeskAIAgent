@@ -488,7 +488,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
             "type": "ticket_created",
             "requires_confirmation": False,
             "ticket": ticket,
-            "message": f"Your Jira support ticket {ticket.get('key')} has been created successfully.",
+            "message": f"Here’s the ticket summary with details",
         }
         _set_completed_ticket(conversation_id, response)
         return {"response": response}
@@ -887,7 +887,7 @@ def run_smartdesk_graph(
     effective_intent = intent
     if confirm_ticket is None and not has_pending_ticket:
         # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.
-        blocked = check_input(message)
+        blocked: dict[str, Any] | None = check_input(message)
         if blocked:
             if return_debug:
                 blocked["_debug"] = {"intent": "blocked", "sources": [], "context": ""}

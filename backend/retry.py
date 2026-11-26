@@ -12,6 +12,7 @@ import requests
 T = TypeVar("T")
 _RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
 
+
 def is_transient_error(exc: BaseException) -> bool:
     if isinstance(exc, (requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError)):
         return True

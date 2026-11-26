@@ -2,28 +2,29 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from dotenv import load_dotenv
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langsmith import Client
 from langsmith.evaluation import evaluate
 from pydantic import BaseModel, Field
+
 import backend.rag as rag_module
-from langchain_chroma import Chroma
-from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from backend.data import vector_db as prod_vector_db
+
 # Load .env before importing backend modules
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 from backend.config import llm  # noqa: E402
-from backend.eval_dataset import SMARTDESK_DATASET_NAME, load_dataset_to_langsmith  # noqa: E402
+from backend.eval_dataset import load_dataset_to_langsmith  # noqa: E402
 from backend.graph import run_smartdesk_graph  # noqa: E402
 
 # Deterministic Jira fixture so ticket_status tests never hit live Jira Cloud
@@ -42,15 +43,21 @@ MOCK_JIRA_TICKET = {
     "updated": "2026-11-25T14:30:00Z",
 }
 
+
 class _MockStatusTool:
-        def invoke(self, _args: dict[str, Any]) -> dict[str, Any]:
-            return MOCK_JIRA_TICKET
+    def invoke(self, _args: dict[str, Any]) -> dict[str, Any]:
+        return MOCK_JIRA_TICKET
+
 
 def run_smartdesk_target(inputs: dict[str, Any]) -> dict[str, Any]:
     """Target function invoked by LangSmith evaluate() for each dataset example."""
     conv_id = f"eval-{uuid.uuid4()}"
     jira_session = (
-        {"access_token": "eval-mock-token", "cloud_id": "eval-cloud", "site_url": "https://atlassian.net"}
+        {
+            "access_token": "eval-mock-token",
+            "cloud_id": "eval-cloud",
+            "site_url": "https://atlassian.net",
+        }
         if inputs.get("jira_connected")
         else None
     )
@@ -81,6 +88,7 @@ def run_smartdesk_target(inputs: dict[str, Any]) -> dict[str, Any]:
         "context": debug.get("context", ""),
     }
 
+
 # ---------------------------------------------------------------------------
 # Evaluators (Deterministic + LLM-as-a-Judge)
 # ---------------------------------------------------------------------------
@@ -97,6 +105,7 @@ def response_type_evaluator(run, example) -> dict[str, Any]:
     expected = example.outputs.get("expected_type", "")
     return {"key": "response_type_accuracy", "score": 1.0 if predicted == expected else 0.0}
 
+
 def keyword_correctness(run, example) -> dict[str, Any]:
     """Check if expected facts/keywords appear in the assistant response."""
     actual = (run.outputs.get("answer") or "").lower()
@@ -107,9 +116,13 @@ def keyword_correctness(run, example) -> dict[str, Any]:
     matches = sum(1 for kw in expected_keywords if kw.lower() in actual)
     return {"key": "keyword_correctness", "score": round(matches / len(expected_keywords), 4)}
 
+
 class GroundedGrade(BaseModel):
-    score: float = Field(description="1.0 if grounded and accurate, 0.5 if partially accurate, 0.0 if hallucinated or wrong.")
+    score: float = Field(
+        description="1.0 if grounded and accurate, 0.5 if partially accurate, 0.0 if hallucinated or wrong."
+    )
     reason: str = Field(description="Concise justification for the score.")
+
 
 FAITHFULNESS_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -130,26 +143,37 @@ FAITHFULNESS_PROMPT = ChatPromptTemplate.from_messages(
 )
 faithfulness_chain = FAITHFULNESS_PROMPT | llm.with_structured_output(GroundedGrade)
 
+
 def faithfulness_evaluator(run, example) -> dict[str, Any]:
     """LLM-as-a-judge evaluator verifying grounding and behavioral compliance."""
-    grade: GroundedGrade = faithfulness_chain.invoke(
-        {
-            "question": example.inputs.get("question", ""),
-            "context": run.outputs.get("context") or "(No RAG documents used for this route)",
-            "reference": example.outputs.get("reference_answer", ""),
-            "answer": run.outputs.get("answer", ""),
-        }
+    grade = cast(
+        GroundedGrade,
+        faithfulness_chain.invoke(
+            {
+                "question": example.inputs.get("question", ""),
+                "context": run.outputs.get("context") or "(No RAG documents used for this route)",
+                "reference": example.outputs.get("reference_answer", ""),
+                "answer": run.outputs.get("answer", ""),
+            }
+        ),
     )
     return {"key": "faithfulness", "score": grade.score, "comment": grade.reason}
+
 
 def _build_temp_vector_db(chunk_size: int, chunk_overlap: int = 0):
     """Build an ephemeral Chroma collection with a specific chunk_size from existing KB records."""
 
     # Read existing records from production ChromaDB without modifying it
     raw = prod_vector_db._collection.get(include=["documents", "metadatas"])
+    raw_docs = raw.get("documents") or []
+    raw_metas = raw.get("metadatas") or []
+
     docs = [
-        Document(page_content=text, metadata=(raw["metadatas"][i] or {}))
-        for i, text in enumerate(raw.get("documents") or [])
+        Document(
+            page_content=text,
+            metadata=dict(raw_metas[i]) if i < len(raw_metas) and raw_metas[i] else {},
+        )
+        for i, text in enumerate(raw_docs)
         if text
     ]
     splitter = RecursiveCharacterTextSplitter(
@@ -165,6 +189,7 @@ def _build_temp_vector_db(chunk_size: int, chunk_overlap: int = 0):
     if split_docs:
         temp_db.add_documents(split_docs)
     return temp_db
+
 
 if __name__ == "__main__":
     client = Client()

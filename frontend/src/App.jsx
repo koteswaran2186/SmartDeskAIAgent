@@ -329,7 +329,9 @@ function AssistantContent({ payload }) {
   }
   return (
     <div className="assistant-content">
-      <p className="answer-text">{answer}</p>
+      {answer?.trim() && (
+        <p className="answer-text">{answer.trim()}</p>
+      )}
       {isEscalation && payload?.message && (
         <p className="answer-text escalation-offer">{payload.message}</p>
       )}
