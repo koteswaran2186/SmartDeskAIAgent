@@ -14,7 +14,10 @@ from langsmith import Client
 from langsmith.evaluation import evaluate
 from pydantic import BaseModel, Field
 import backend.rag as rag_module
-
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from backend.data import vector_db as prod_vector_db
 # Load .env before importing backend modules
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=True)
@@ -139,6 +142,30 @@ def faithfulness_evaluator(run, example) -> dict[str, Any]:
     )
     return {"key": "faithfulness", "score": grade.score, "comment": grade.reason}
 
+def _build_temp_vector_db(chunk_size: int, chunk_overlap: int = 0):
+    """Build an ephemeral Chroma collection with a specific chunk_size from existing KB records."""
+
+    # Read existing records from production ChromaDB without modifying it
+    raw = prod_vector_db._collection.get(include=["documents", "metadatas"])
+    docs = [
+        Document(page_content=text, metadata=(raw["metadatas"][i] or {}))
+        for i, text in enumerate(raw.get("documents") or [])
+        if text
+    ]
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+    )
+    split_docs = splitter.split_documents(docs)
+    # Create an isolated in-memory Chroma instance using the same embedding function
+    temp_db = Chroma(
+        collection_name=f"eval_chunk_{chunk_size}_{uuid.uuid4().hex[:6]}",
+        embedding_function=prod_vector_db._embedding_function,
+    )
+    if split_docs:
+        temp_db.add_documents(split_docs)
+    return temp_db
+
 if __name__ == "__main__":
     client = Client()
     dataset_name = load_dataset_to_langsmith(client, recreate=False)
@@ -149,20 +176,45 @@ if __name__ == "__main__":
         keyword_correctness,
         faithfulness_evaluator,
     ]
-    for k in (1, 3):
-        rag_module.RETRIEVAL_K = k  # Override top_k dynamically for A/B comparison
-        print(f"\nRunning SmartDesk evaluation (RAG_TOP_K={k})...")
 
-        evaluate(
-            run_smartdesk_target,
-            data=dataset_name,
-            evaluators=evaluators,
-            experiment_prefix=f"smartdesk-topk-{k}",
-            num_repetitions=2,
-            max_concurrency=1,
-            metadata={
-                "retrieval_strategy": "hybrid_bm25_dense_rrf",
-                "rag_top_k": k,
-            },
-        )
-    print("\nBoth experiments complete! Open LangSmith -> Datasets & Experiments -> SmartDesk-Comprehensive-Eval-v1 to compare side-by-side.")
+    original_vector_db = rag_module.vector_db
+    original_top_k = rag_module.RETRIEVAL_K
+
+    chunk_sizes = [100, 1000]
+    top_k_values = [1, 3]
+
+    try:
+        for chunk_size in chunk_sizes:
+            # Build temporary Chroma index once per chunk_size to save embedding calls
+            print(f"\nBuilding temporary KB index (chunk_size={chunk_size})...")
+            rag_module.vector_db = _build_temp_vector_db(chunk_size=chunk_size, chunk_overlap=0)
+            rag_module.invalidate_bm25_cache()  # Rebuild BM25 index for the new chunks
+
+            for top_k in top_k_values:
+                rag_module.RETRIEVAL_K = top_k
+                prefix = f"smartdesk-chunk{chunk_size}-topk{top_k}"
+                print(f"Running experiment: {prefix} (chunk_size={chunk_size}, top_k={top_k})...")
+
+                evaluate(
+                    run_smartdesk_target,
+                    data=dataset_name,
+                    evaluators=evaluators,
+                    experiment_prefix=prefix,
+                    num_repetitions=2,
+                    max_concurrency=1,
+                    metadata={
+                        "retrieval_strategy": "hybrid_bm25_dense_rrf",
+                        "chunk_size": chunk_size,
+                        "rag_top_k": top_k,
+                    },
+                )
+    finally:
+        # Always restore production vector_db and RETRIEVAL_K
+        rag_module.vector_db = original_vector_db
+        rag_module.RETRIEVAL_K = original_top_k
+        rag_module.invalidate_bm25_cache()
+
+    print(
+        "\nAll 4 grid experiments complete! Open LangSmith -> Datasets & Experiments -> "
+        f"{dataset_name} to compare all 4 combinations side-by-side."
+    )
