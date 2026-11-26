@@ -871,6 +871,7 @@ def run_smartdesk_graph(
     ticket_description_override: str | None = None,
     ticket_fields: dict | None = None,
     jira_session: dict | None = None,
+    return_debug: bool = False,
 ) -> dict:
     message = (message or "").strip()
     if not conversation_id or not message:
@@ -888,6 +889,8 @@ def run_smartdesk_graph(
         # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.
         blocked = check_input(message)
         if blocked:
+            if return_debug:
+                blocked["_debug"] = {"intent": "blocked", "sources": [], "context": ""}
             return blocked
 
         # LLM-first conversational classification. Greetings are answered by
@@ -926,6 +929,8 @@ def run_smartdesk_graph(
                 answer = "Hello! I'm SmartDesk. How can I help with an HR, IT, payroll, onboarding, policy, or Jira support question today?"
             response = {"type": "general_chat", "answer": str(answer).strip()}
             _remember_assistant_response(conversation_id, response)
+            if return_debug:
+                response["_debug"] = {"intent": "greeting", "sources": [], "context": ""}
             return response
 
         # Natural-language intent is authoritative. Merely selecting a UI mode
@@ -969,4 +974,12 @@ def run_smartdesk_graph(
     result = smartdesk_graph.invoke(state, config=graph_config)
     response = result.get("response", {"type": "error", "message": "No response was produced."})
     _remember_assistant_response(conversation_id, response)
+    if return_debug:
+        rag_res = result.get("rag_result") or {}
+        sources = rag_res.get("sources", [])
+        response["_debug"] = {
+            "intent": effective_intent,
+            "sources": sources,
+            "context": "\n\n".join(s.get("excerpt", "") for s in sources),
+        }
     return response
