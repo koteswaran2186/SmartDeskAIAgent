@@ -1,9 +1,7 @@
 """Structured output schemas and prompt templates for SmartDesk orchestration."""
 
 from __future__ import annotations
-
 from typing import Literal
-
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
@@ -15,7 +13,6 @@ class TicketDraft(BaseModel):
     )
     category: str = Field(description="One of IT Support, HR, Payroll, Onboarding, General")
     priority: str = Field(description="One of Low, Medium, High; do not exaggerate urgency")
-
 
 TICKET_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -33,12 +30,10 @@ minor inconvenience (Low). Return only the requested structured fields.""",
     ]
 )
 
-
 class QueryIntentDecision(BaseModel):
     intent: Literal["greeting", "knowledge", "create_ticket", "ticket_status", "other"] = Field(
         description="Classify as greeting, knowledge, create_ticket, ticket_status, or other."
     )
-
 
 QUERY_INTENT_PROMPT = ChatPromptTemplate.from_messages(
     [
