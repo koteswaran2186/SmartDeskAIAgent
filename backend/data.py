@@ -60,8 +60,6 @@ def _resolve_dataset_files() -> list[Path]:
     return resolved
 
 
-
-
 def load_json(file_path: Path) -> Any:
     """Load JSON and safely repair invalid backslash escapes and trailing commas."""
 
@@ -106,12 +104,13 @@ def load_json(file_path: Path) -> Any:
             f"at line {error.lineno}, column {error.colno}: {error.msg}"
         ) from error
 
+
 def _record_document(
     *,
     source_name: str,
     record_id: Any,
-    question: str,
-    answer: str,
+    question: Any,
+    answer: Any,
     category: Any = "General",
     record_type: str = "question_answer",
     extra: dict[str, Any] | None = None,

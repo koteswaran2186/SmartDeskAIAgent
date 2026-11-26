@@ -53,6 +53,7 @@ ticket_draft_chain = TICKET_PROMPT | llm.with_structured_output(TicketDraft)
 query_intent_chain = QUERY_INTENT_PROMPT | llm.with_structured_output(QueryIntentDecision)
 ticket_explanation_chain = TICKET_EXPLANATION_PROMPT | llm.with_structured_output(TicketExplanation)
 
+
 def _explain_ticket_data(question: str, data: Any) -> str:
     """Generate a grounded natural-language explanation of actual Jira API results."""
     try:
@@ -520,7 +521,9 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
             }
         }
 
+
 contextual_query_chain = CONTEXTUAL_QUERY_PROMPT | llm.with_structured_output(ContextualQuery)
+
 
 def knowledgeBase_agent(state: SmartDeskState) -> dict:
     """Answer from RAG, resolving follow-up references from the full recent dialogue."""
@@ -829,7 +832,9 @@ def route_by_intent(state: SmartDeskState) -> str:
 
 def build_smartdesk_graph():
     graph = StateGraph(SmartDeskState)
-    graph.add_node("knowledge", knowledgeBase_agent) # RAG over HR, ITSupport, Policy, Onboarding docs
+    graph.add_node(
+        "knowledge", knowledgeBase_agent
+    )  # RAG over HR, ITSupport, Policy, Onboarding docs
     graph.add_node("explicit_ticket", explicit_ticket_agent)
     graph.add_node("confirmation", _confirmation_agent)
     graph.add_node("ticket_status", ticket_status_agent)

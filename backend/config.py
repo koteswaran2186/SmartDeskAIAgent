@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from openai import OpenAI
@@ -59,6 +60,7 @@ def get_logger(name: str) -> logging.Logger:
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     return logger
+
 
 logger = get_logger("config")
 

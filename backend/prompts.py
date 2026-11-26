@@ -1,9 +1,12 @@
 """Structured output schemas and prompt templates for SmartDesk orchestration."""
 
 from __future__ import annotations
+
 from typing import Literal
+
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
+
 
 class TicketDraft(BaseModel):
     summary: str = Field(description="Concise one-line issue title, max about 120 characters")
@@ -12,6 +15,7 @@ class TicketDraft(BaseModel):
     )
     category: str = Field(description="One of IT Support, HR, Payroll, Onboarding, General")
     priority: str = Field(description="One of Low, Medium, High; do not exaggerate urgency")
+
 
 TICKET_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -63,10 +67,12 @@ GENERAL_CHAT_PROMPT = ChatPromptTemplate.from_messages(
     ]
 )
 
+
 class TicketExplanation(BaseModel):
     answer: str = Field(
         description="A concise employee-facing explanation based only on the supplied Jira ticket data."
     )
+
 
 TICKET_EXPLANATION_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -83,6 +89,7 @@ Return only the requested answer.""",
         ("human", "Employee request: {question}\nJira data: {ticket_data}"),
     ]
 )
+
 
 class DuplicateTicketDecision(BaseModel):
     is_duplicate: bool = Field(
@@ -116,10 +123,12 @@ Existing Jira tickets (JSON):
     ]
 )
 
+
 class ContextualQuery(BaseModel):
     standalone_query: str = Field(
         description="A standalone knowledge-base search query based on the latest message and relevant conversation context."
     )
+
 
 CONTEXTUAL_QUERY_PROMPT = ChatPromptTemplate.from_messages(
     [

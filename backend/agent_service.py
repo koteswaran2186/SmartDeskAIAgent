@@ -33,11 +33,13 @@ def _get_employee_email(
             email = EMPLOYEE_EMAILS.get(conversation_id)
     return email
 
+
 class IntentDecision(BaseModel):
     intent: str = Field(description="One of: knowledge, create_ticket, ticket_status, other")
     ticket_summary: str | None = Field(
         default=None, description="Short summary if the user wants a ticket."
     )
+
 
 INTENT_PROMPT = """Classify the employee's latest message.
 Choose exactly one intent:
