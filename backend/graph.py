@@ -488,7 +488,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
             "type": "ticket_created",
             "requires_confirmation": False,
             "ticket": ticket,
-            "message": f"Here’s the ticket summary with details",
+            "message": "Here’s the ticket summary with details",
         }
         _set_completed_ticket(conversation_id, response)
         return {"response": response}
@@ -887,12 +887,14 @@ def run_smartdesk_graph(
     effective_intent = intent
     if confirm_ticket is None and not has_pending_ticket:
         # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.
-        blocked: dict[str, Any] | None = check_input(message)
+        blocked = check_input(message)
         if blocked:
             if return_debug:
-                blocked["_debug"] = {"intent": "blocked", "sources": [], "context": ""}
+                return {
+                    **blocked,
+                    "_debug": {"intent": "blocked", "sources": [], "context": ""},
+                }
             return blocked
-
         # LLM-first conversational classification. Greetings are answered by
         # the LLM directly and never enter RAG or Jira workflows.
         try:
@@ -930,7 +932,10 @@ def run_smartdesk_graph(
             response = {"type": "general_chat", "answer": str(answer).strip()}
             _remember_assistant_response(conversation_id, response)
             if return_debug:
-                response["_debug"] = {"intent": "greeting", "sources": [], "context": ""}
+                return {
+                    **response,
+                    "_debug": {"intent": "greeting", "sources": [], "context": ""},
+                }
             return response
 
         # Natural-language intent is authoritative. Merely selecting a UI mode
