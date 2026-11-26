@@ -23,14 +23,6 @@ DATASET_DIR = Path(os.getenv("DATASET_DIR", PROJECT_DIR / "dataset")).expanduser
 CHROMA_DIR = Path(os.getenv("CHROMA_DIR", BASE_DIR / "chroma_db")).expanduser()
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "enterprise_knowledge_base")
 
-# Alternative names are supported because uploaded files sometimes have
-# duplicate suffixes such as (1) or (2).
-DATASET_CANDIDATES = {
-    "hr": ["hr-policies.json", "hr-policies-qa-dataset-formatted.json"],
-    "it": ["ITSupportDataset.json", "ITSupportDataset(1).json", "ITSupportDataset(2).json"],
-    "onboarding": ["onboarding.json"],
-    "payroll": ["payroll_Comp.json"],
-}
 
 vector_db = Chroma(
     collection_name=COLLECTION_NAME,
@@ -48,34 +40,71 @@ def _safe_text(value: Any) -> str:
 
 
 def _resolve_dataset_files() -> list[Path]:
-    resolved: list[Path] = []
-    for logical_name, candidates in DATASET_CANDIDATES.items():
-        selected = next(
-            (DATASET_DIR / name for name in candidates if (DATASET_DIR / name).exists()),
-            None,
-        )
-        if selected:
-            resolved.append(selected)
-            logger.info("Dataset selected (%s): %s", logical_name, selected)
-        else:
-            logger.warning(
-                "Dataset not found (%s). Looked for: %s in %s",
-                logical_name,
-                ", ".join(candidates),
-                DATASET_DIR,
-            )
+    """Return every JSON file directly inside the project-level dataset folder."""
+    if not DATASET_DIR.exists():
+        logger.warning("Dataset directory does not exist: %s", DATASET_DIR)
+        return []
+
+    resolved = sorted(
+        (path for path in DATASET_DIR.glob("*.json") if path.is_file()),
+        key=lambda path: path.name.lower(),
+    )
+
+    if not resolved:
+        logger.warning("No JSON files found in dataset directory: %s", DATASET_DIR)
+    else:
+        logger.info("Found %d JSON dataset file(s) in %s", len(resolved), DATASET_DIR)
+        for file_path in resolved:
+            logger.info("Dataset discovered: %s", file_path.name)
+
     return resolved
 
 
+
+
 def load_json(file_path: Path) -> Any:
+    """Load JSON and safely repair invalid backslash escapes and trailing commas."""
+
     raw = file_path.read_text(encoding="utf-8-sig")
+
+    # First, try standard JSON parsing without modifications.
     try:
         return json.loads(raw)
-    except json.JSONDecodeError:
-        # Some supplied files contain trailing commas before } or ].
-        cleaned = re.sub(r",\s*([}\]])", r"\1", raw)
+
+    except json.JSONDecodeError as original_error:
+        logger.warning(
+            "Initial JSON parsing failed for %s: %s",
+            file_path.name,
+            original_error,
+        )
+
+    # Remove trailing commas before closing braces or brackets.
+    cleaned = re.sub(r",\s*([}\]])", r"\1", raw)
+
+    # Escape backslashes that are not valid JSON escape sequences.
+    # Valid escapes: ", \, /, b, f, n, r, t and valid \uXXXX.
+    cleaned = re.sub(
+        r'\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})',
+        r"\\\\",
+        cleaned,
+    )
+
+    try:
         return json.loads(cleaned)
 
+    except json.JSONDecodeError as error:
+        logger.error(
+            "Unable to parse JSON file: %s | Line: %d | Column: %d | Error: %s",
+            file_path.name,
+            error.lineno,
+            error.colno,
+            error.msg,
+        )
+
+        raise ValueError(
+            f"Invalid JSON in {file_path.name} "
+            f"at line {error.lineno}, column {error.colno}: {error.msg}"
+        ) from error
 
 def _record_document(
     *,
@@ -151,8 +180,8 @@ def create_documents(data: Any, source_name: str) -> tuple[list[Document], list[
             doc = _record_document(
                 source_name=source_name,
                 record_id=record_id,
-                question=item.get("question") or item.get("Question") or "",
-                answer=item.get("answer") or item.get("Answer") or "",
+                question=question,
+                answer=answer,
                 category=item.get("Category", item.get("category", "General")),
                 record_type=record_type,
                 extra=extra,
@@ -214,9 +243,20 @@ def load_all_files(batch_size: int = 100) -> int:
     return total
 
 
+def clear_all_records() -> int:
+    """Delete all records from the Chroma collection without dropping it."""
+    existing_ids = vector_db._collection.get(include=[])["ids"]
+    if existing_ids:
+        vector_db.delete(ids=existing_ids)
+    logger.info("Cleared %d records. Current count: %d", len(existing_ids), collection_count())
+    return len(existing_ids)
+
+
 def collection_count() -> int:
     return int(vector_db._collection.count())
 
 
 if __name__ == "__main__":
-    load_all_files()
+    loaded = load_all_files()
+    print(f"Ingestion completed. Processed {loaded} records.")
+    print(f"Total records currently in ChromaDB: {collection_count()}")
