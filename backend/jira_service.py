@@ -35,8 +35,11 @@ def _jira_read_request(method: str, url: str, **kwargs):
 
 
 def _jira_headers(session: dict) -> dict[str, str]:
+    access_token = (session or {}).get("access_token")
+    if not access_token:
+        raise PermissionError("Jira access token is missing. Please reconnect Jira.")
     return {
-        "Authorization": f"Bearer {session['access_token']}",
+        "Authorization": f"Bearer {access_token}",
         "Accept": "application/json",
         "Content-Type": "application/json",
     }

@@ -6,15 +6,20 @@ import json
 import os
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import redis
+from dotenv import load_dotenv
 from redis.exceptions import RedisError
 
-_HITL_PENDING_TTL_SECONDS = int(os.getenv("SMARTDESK_HITL_PENDING_TTL_SECONDS", "1800"))  # 30 mins
-_HITL_COMPLETED_TTL_SECONDS = int(
-    os.getenv("SMARTDESK_HITL_COMPLETED_TTL_SECONDS", "3600")
-)  # 1 hour
+# Load project-root settings before constructing the Redis client. main.py imports
+# jira_auth before config.py, so this module must not rely on config import order.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+_HITL_PENDING_TTL_SECONDS = int(os.getenv("SMARTDESK_HITL_PENDING_TTL_SECONDS", "1800"))
+_HITL_COMPLETED_TTL_SECONDS = int(os.getenv("SMARTDESK_HITL_COMPLETED_TTL_SECONDS", "3600"))
 
 
 def _get_pending_ticket(conversation_id: str) -> dict[str, Any] | None:
@@ -67,10 +72,21 @@ def _set_completed_ticket(conversation_id: str, response: dict[str, Any]) -> Non
 
 
 class RedisSessionStore:
+    """Shared Redis client for conversation memory and Jira authentication."""
+
     def __init__(self) -> None:
         self.url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
         self.prefix = os.getenv("REDIS_KEY_PREFIX", "smartdesk:session:")
         self.ttl = int(os.getenv("SMARTDESK_SESSION_TTL_SECONDS", "86400"))
+        self.jira_state_prefix = os.getenv(
+            "JIRA_OAUTH_STATE_KEY_PREFIX", "smartdesk:jira:oauth_state:"
+        )
+        self.jira_session_prefix = os.getenv(
+            "JIRA_AUTH_SESSION_KEY_PREFIX", "smartdesk:jira:session:"
+        )
+        self.jira_session_ttl = int(
+            os.getenv("JIRA_AUTH_SESSION_TTL_SECONDS", str(30 * 24 * 60 * 60))
+        )
         self.client = redis.Redis.from_url(
             self.url,
             decode_responses=True,
@@ -86,9 +102,8 @@ class RedisSessionStore:
         key = self.prefix + conversation_id
         raw = self.client.get(key)
         if not isinstance(raw, (str, bytes, bytearray)):
-            return None  # or {}
+            return None
         value = json.loads(raw)
-        # value = json.loads(raw)
         self.client.expire(key, self.ttl)
         return value
 
@@ -114,6 +129,49 @@ class RedisSessionStore:
 
     def delete(self, conversation_id: str) -> None:
         self.client.delete(self.prefix + conversation_id)
+
+    # ---- Jira OAuth state (single-use) ----
+    def set_jira_oauth_state(self, state: str, value: dict[str, Any], ttl: int) -> None:
+        self.client.set(
+            self.jira_state_prefix + state,
+            json.dumps(value, separators=(",", ":")),
+            ex=ttl,
+            nx=True,
+        )
+
+    def consume_jira_oauth_state(self, state: str) -> dict[str, Any] | None:
+        """Atomically get and delete OAuth state so it cannot be replayed."""
+        key = self.jira_state_prefix + state
+        script = "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v"
+        raw = self.client.eval(script, 1, key)
+        return json.loads(raw) if raw else None
+
+    # ---- Jira OAuth sessions ----
+    def set_jira_session(
+        self, session_id: str, encrypted_value: str, ttl: int | None = None
+    ) -> None:
+        self.client.set(
+            self.jira_session_prefix + session_id,
+            encrypted_value,
+            ex=ttl or self.jira_session_ttl,
+        )
+
+    def get_jira_session(self, session_id: str) -> str | None:
+        key = self.jira_session_prefix + session_id
+        value = self.client.get(key)
+        if value:
+            self.client.expire(key, self.jira_session_ttl)
+        return value
+
+    def delete_jira_session(self, session_id: str) -> None:
+        self.client.delete(self.jira_session_prefix + session_id)
+
+    def jira_refresh_lock(self, session_id: str):
+        return self.client.lock(
+            f"{self.jira_session_prefix}{session_id}:refresh-lock",
+            timeout=45,
+            blocking_timeout=12,
+        )
 
 
 session_store = RedisSessionStore()

@@ -97,11 +97,31 @@ def jira_login(request: Request):
 
 
 @app.get("/api/jira/callback")
-def jira_callback(code: str, state: str):
-    sid, site = jira_auth.finish_login(code, state)
+def jira_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+):
+    if error:
+        logger.warning("Jira OAuth authorization was not completed: %s", error)
+        raise HTTPException(
+            status_code=400,
+            detail="Jira authorization was cancelled or denied. You can try connecting again.",
+        )
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Atlassian callback is missing code or state.")
+    sid, site = jira_auth.finish_login(code, state, request)
     response = RedirectResponse(f"{jira_auth.FRONTEND_URL}?jira=connected")
     response.set_cookie(
-        jira_auth.COOKIE_NAME, sid, httponly=True, secure=False, samesite="lax", max_age=86400 * 30
+        jira_auth.COOKIE_NAME,
+        sid,
+        httponly=True,
+        secure=jira_auth.COOKIE_SECURE,
+        samesite="lax",
+        max_age=jira_auth.COOKIE_TTL,
+        path="/",
     )
     return response
 
@@ -119,7 +139,13 @@ def jira_status(request: Request):
 @app.post("/api/jira/logout")
 def jira_logout(request: Request, response: Response):
     jira_auth.disconnect(request)
-    response.delete_cookie(jira_auth.COOKIE_NAME, httponly=True, samesite="lax")
+    response.delete_cookie(
+        jira_auth.COOKIE_NAME,
+        httponly=True,
+        secure=jira_auth.COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
     return {"connected": False, "message": "Jira disconnected"}
 
 

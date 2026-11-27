@@ -231,7 +231,6 @@ def handle_employee_message(
                     "I couldn't find any support tickets associated with your email address."
                 ),
             }
-
         return {
             "type": "ticket_status",
             "tickets": tickets,

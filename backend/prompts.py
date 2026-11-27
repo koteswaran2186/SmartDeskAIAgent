@@ -48,7 +48,7 @@ QUERY_INTENT_PROMPT = ChatPromptTemplate.from_messages(
 - greeting: greetings, thanks, pleasantries, or ordinary social conversation (Hi, hello, how are you, good morning, thanks).
 - knowledge: a question seeking HR, IT, payroll, onboarding, or company-policy information, or legitimate troubleshooting guidance.
 - create_ticket: the user explicitly asks to report an issue, raise/log/create a support ticket, or requests support intervention.
-- ticket_status: asks for an existing Jira ticket, ticket key, status, progress, search, or list of tickets by employee email/issue description.
+- ticket_status: asks for an existing Jira tickets, ticket key, status, progress, search, or list of tickets by employee email/issue description.
 - other: unrelated or unclear request that does not fit the above.
 A problem statement alone is a knowledge/troubleshooting request unless the user explicitly asks to raise a ticket.
 Do not classify a greeting as knowledge. Return only the structured intent.""",
