@@ -7,7 +7,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import redis
 from dotenv import load_dotenv
@@ -87,7 +87,7 @@ class RedisSessionStore:
         self.jira_session_ttl = int(
             os.getenv("JIRA_AUTH_SESSION_TTL_SECONDS", str(30 * 24 * 60 * 60))
         )
-        self.client = redis.Redis.from_url(
+        self.client: redis.Redis = redis.Redis.from_url(
             self.url,
             decode_responses=True,
             socket_connect_timeout=float(os.getenv("REDIS_CONNECT_TIMEOUT", "3")),
@@ -143,7 +143,7 @@ class RedisSessionStore:
         """Atomically get and delete OAuth state so it cannot be replayed."""
         key = self.jira_state_prefix + state
         script = "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v"
-        raw = self.client.eval(script, 1, key)
+        raw = cast(str | None, self.client.eval(script, 1, key))
         return json.loads(raw) if raw else None
 
     # ---- Jira OAuth sessions ----
@@ -158,7 +158,7 @@ class RedisSessionStore:
 
     def get_jira_session(self, session_id: str) -> str | None:
         key = self.jira_session_prefix + session_id
-        value = self.client.get(key)
+        value = cast(str | None, self.client.get(key))
         if value:
             self.client.expire(key, self.jira_session_ttl)
         return value
