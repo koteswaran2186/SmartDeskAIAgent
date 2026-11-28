@@ -1,9 +1,3 @@
-"""LangChain tool adapters used by SmartDesk specialist agents.
-
-Ticket creation remains confirmation-gated in agent_service.py. These tools
-expose read/search operations and Jira lookup without bypassing that workflow.
-"""
-
 from __future__ import annotations
 
 from langchain_core.tools import tool

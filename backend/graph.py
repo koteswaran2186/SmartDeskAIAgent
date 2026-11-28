@@ -49,9 +49,9 @@ Intent = Literal["knowledge", "create_ticket", "ticket_status", "other"]
 # The prompt template converts the input dictionary into LangChain messages
 # before the structured-output model is invoked. Calling llm.with_structured_output
 # directly with a dict causes: Invalid input type <class 'dict'>.
-ticket_draft_chain = TICKET_PROMPT | llm.with_structured_output(TicketDraft)
-query_intent_chain = QUERY_INTENT_PROMPT | llm.with_structured_output(QueryIntentDecision)
-ticket_explanation_chain = TICKET_EXPLANATION_PROMPT | llm.with_structured_output(TicketExplanation)
+ticket_draft_chain = TICKET_PROMPT | llm.with_structured_output(TicketDraft,method="function_calling")
+query_intent_chain = QUERY_INTENT_PROMPT | llm.with_structured_output(QueryIntentDecision,method="function_calling")
+ticket_explanation_chain = TICKET_EXPLANATION_PROMPT | llm.with_structured_output(TicketExplanation,method="function_calling")
 
 
 def _explain_ticket_data(question: str, data: Any) -> str:
@@ -263,7 +263,7 @@ def _prepare_ticket(
     return _preview_payload(conversation_id, pending)
 
 
-duplicate_check_chain = DUPLICATE_CHECK_PROMPT | llm.with_structured_output(DuplicateTicketDecision)
+duplicate_check_chain = DUPLICATE_CHECK_PROMPT | llm.with_structured_output(DuplicateTicketDecision, method="function_calling")
 
 
 def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
@@ -522,7 +522,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
         }
 
 
-contextual_query_chain = CONTEXTUAL_QUERY_PROMPT | llm.with_structured_output(ContextualQuery)
+contextual_query_chain = CONTEXTUAL_QUERY_PROMPT | llm.with_structured_output(ContextualQuery, method="function_calling")
 
 
 def knowledgeBase_agent(state: SmartDeskState) -> dict:
@@ -563,7 +563,7 @@ def knowledgeBase_agent(state: SmartDeskState) -> dict:
     if result.get("escalate"):
         response = {
             "type": "knowledge_insufficient",
-            "answer": "I don't have enough information in the knowledge base.",
+            "answer": "I don't have enough information in the knowledge base. Would you like me to create a new Jira support ticket for this?",
             "message": (
                 "Would you like me to create a new Jira support ticket for this "
                 "HR, IT, Policies, or Onboarding query?"

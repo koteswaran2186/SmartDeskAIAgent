@@ -65,7 +65,7 @@ Grounding and generation rules:
 8. Do not invent leave balances, eligibility, dates, approval limits, contacts,
    payroll amounts, employee-specific information, or procedures.
 9. If evidence is insufficient, set sufficient_context=false and answer exactly:
-   "I don't have enough information in the knowledge base."
+   "I don't have enough information in the knowledge base. Would you like me to create a new Jira support ticket for this?"
 10. If evidence is sufficient, produce a complete answer, not just a summary label
     or a copied source heading. Preserve exact source terminology where appropriate.
 11. Do not claim that a source says something unless that information appears in it.
@@ -77,7 +77,7 @@ Retrieved knowledge-base documents:
     ]
 )
 
-grounded_chain = RAG_PROMPT | llm.with_structured_output(GroundedAnswer)
+grounded_chain = RAG_PROMPT | llm.with_structured_output(GroundedAnswer, method="function_calling")
 
 RETRIEVAL_K = max(1, int(os.getenv("RAG_TOP_K", "3")))
 BM25_K1 = float(os.getenv("RAG_BM25_K1", "1.5"))

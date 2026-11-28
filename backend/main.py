@@ -1,5 +1,11 @@
 """FastAPI entry point for the employee support agent."""
 
+import warnings
+warnings.filterwarnings(
+    "ignore",
+    message="Pydantic serializer warnings",
+    category=UserWarning,
+)
 from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import uuid4
