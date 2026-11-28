@@ -177,8 +177,7 @@ Open **`http://localhost:5173`** in your browser. (For production builds, run `n
 | `POST` | `/api/jira/logout` | Disconnects the active Jira session |
 
 ---
-
-## Sample Conversation Flows
+SmartDesk AI Workflow
 
 1. **Knowledge Base Query (Hybrid RAG):**
    - **Employee:** *"How many sick leaves do I get per year?"*
