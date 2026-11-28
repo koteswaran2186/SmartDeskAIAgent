@@ -461,7 +461,7 @@ function AssistantContent({ payload }) {
             value={priority}
             onChange={(e) => setPriority(e.target.value)}
           >
-            {["Lowest", "Low", "Medium", "High", "Highest"].map((x) => (
+            {["Low", "Medium", "High", "Critical"].map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>
