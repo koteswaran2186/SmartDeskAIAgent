@@ -230,7 +230,11 @@ def _preview_payload(conversation_id: str, pending: dict) -> dict:
 
 
 def _prepare_ticket(
-    conversation_id: str, message: str, employee_email: str | None, issue_context: str = ""
+    conversation_id: str,
+    message: str,
+    employee_email: str | None,
+    issue_context: str = "",
+    employee_id: str | None = None,
 ) -> dict:
     drafting_context = issue_context.strip() or message
     draft = cast(
@@ -252,7 +256,7 @@ def _prepare_ticket(
         "priority": draft.priority.strip() or "Medium",
         "original_query": message,
         "employee_email": employee_email,
-        "employee_id": "",
+        "employee_id": (employee_id or "").strip(),
         "labels": [],
     }
     if not pending["summary"] or not pending["description"]:
@@ -607,7 +611,11 @@ def explicit_ticket_agent(state: SmartDeskState) -> dict:
     )
     return {
         "response": _prepare_ticket(
-            conversation_id, state["message"], state.get("employee_email"), issue_context
+            conversation_id,
+            state["message"],
+            state.get("employee_email"),
+            issue_context,
+            employee_id=(state.get("ticket_fields") or {}).get("employee_id"),
         )
     }
 

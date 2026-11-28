@@ -123,7 +123,7 @@ def create_ticket(
         raise ValueError("Summary, description, employee ID and employee email are required.")
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
         raise ValueError("A valid employee email address is required.")
-    if priority not in {"Lowest", "Low", "Medium", "High", "Highest"}:
+    if priority not in {"Low", "Medium", "High", "Highest"}:
         raise ValueError("Unsupported priority")
 
     site_url = session.get("site_url", "").rstrip("/")

@@ -25,12 +25,23 @@ from backend.tracing import tracing_status
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        count = collection_count()
-        if count == 0:
-            logger.warning("Knowledge collection is empty; running first-time ingestion.")
-            logger.info("Ingestion processed %d records.", load_all_files())
-        else:
-            logger.info("Using existing Chroma collection with %d records.", count)
+        count_before = collection_count()
+        logger.info(
+            "Synchronizing knowledge-base JSON files into ChromaDB (existing records: %d).",
+            count_before,
+        )
+        processed = load_all_files()
+        count_after = collection_count()
+        logger.info(
+            "Knowledge-base synchronization complete: processed=%d, collection_count=%d.",
+            processed,
+            count_after,
+        )
+        if count_after == 0:
+            logger.error(
+                "Knowledge base is empty. Verify that project-level dataset/*.json files exist "
+                "and contain Question/Answer records."
+            )
     except Exception:
         logger.exception("Knowledge-base initialization failed.")
     yield
@@ -223,7 +234,13 @@ def chat(request: ChatRequest, http_request: Request):
             employee_email=str(employee["email"]),
             confirm_ticket=request.confirm_ticket,
             ticket_description_override=request.ticket_description_override,
-            ticket_fields={**(request.ticket_fields or {}), "employee_email": str(employee["email"])},
+            # Authenticated employee identity is authoritative. Ignore any
+            # employee ID/email submitted by the browser.
+            ticket_fields={
+                **(request.ticket_fields or {}),
+                "employee_id": str(employee.get("employee_id") or ""),
+                "employee_email": str(employee["email"]),
+            },
             jira_session=jira_auth.get_session(http_request),
         )
         result["conversation_id"] = client_conversation_id
