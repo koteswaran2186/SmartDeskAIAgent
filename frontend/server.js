@@ -8,6 +8,22 @@ const BACKEND_URL = (
 
 app.use(express.json({ limit: "1mb" }));
 
+function sendJsonUpstream(res, upstream, body) {
+  const contentType = upstream.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    return res.status(upstream.status).type("application/json").send(body);
+  }
+  // Never label an upstream HTML error page as JSON; report the proxy/backend
+  // mismatch in a predictable JSON response so the frontend can explain it.
+  const snippet = String(body || "").slice(0, 180).replace(/\s+/g, " ");
+  return res.status(502).json({
+    detail: "Authentication API received a non-JSON response from FastAPI. Verify BACKEND_URL and that the backend is running the SmartDesk FastAPI app.",
+    upstream_status: upstream.status,
+    upstream_content_type: contentType || "unknown",
+    upstream_preview: snippet,
+  });
+}
+
 app.get("/api/health", async (_req, res) => {
   try {
     const response = await fetch(`${BACKEND_URL}/health`);
@@ -22,10 +38,52 @@ app.get("/api/health", async (_req, res) => {
   }
 });
 
+
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const upstream = await fetch(`${BACKEND_URL}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: req.headers.cookie || "" },
+      body: JSON.stringify(req.body),
+    });
+    const cookie = upstream.headers.get("set-cookie");
+    if (cookie) res.setHeader("set-cookie", cookie);
+    sendJsonUpstream(res, upstream, await upstream.text());
+  } catch (error) {
+    res.status(502).json({ detail: error.message });
+  }
+});
+
+app.get("/api/auth/me", async (req, res) => {
+  try {
+    const upstream = await fetch(`${BACKEND_URL}/api/auth/me`, {
+      headers: { cookie: req.headers.cookie || "" },
+    });
+    sendJsonUpstream(res, upstream, await upstream.text());
+  } catch (error) {
+    res.status(502).json({ detail: error.message });
+  }
+});
+
+app.post("/api/auth/logout", async (req, res) => {
+  try {
+    const upstream = await fetch(`${BACKEND_URL}/api/auth/logout`, {
+      method: "POST",
+      headers: { cookie: req.headers.cookie || "" },
+    });
+    const cookie = upstream.headers.get("set-cookie");
+    if (cookie) res.setHeader("set-cookie", cookie);
+    sendJsonUpstream(res, upstream, await upstream.text());
+  } catch (error) {
+    res.status(502).json({ detail: error.message });
+  }
+});
+
 app.get("/api/jira/login", async (_req, res) => {
   try {
     const upstream = await fetch(`${BACKEND_URL}/api/jira/login`, {
       redirect: "manual",
+      headers: { cookie: _req.headers.cookie || "" },
     });
     const cookie = upstream.headers.get("set-cookie");
     const location = upstream.headers.get("location");

@@ -577,7 +577,70 @@ function AssistantContent({ payload }) {
   );
 }
 
+function EmployeeLogin({ onAuthenticated }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const contentType = response.headers.get("content-type") || "";
+      const responseText = await response.text();
+      let data;
+      if (contentType.includes("application/json")) {
+        try { data = JSON.parse(responseText); }
+        catch { throw new Error("The authentication API returned invalid JSON. Check the Node proxy and FastAPI logs."); }
+      } else {
+        const preview = responseText.slice(0, 160).replace(/\s+/g, " ");
+        throw new Error(
+          `Employee login received HTML instead of JSON (HTTP ${response.status}). ` +
+          "Confirm FastAPI is running on port 8000, Node proxy on port 3000, and open the Vite app on port 5173. " +
+          `Response: ${preview}`
+        );
+      }
+      if (!response.ok) throw new Error(data.detail || data.message || "Sign-in failed.");
+      setPassword("");
+      onAuthenticated(data.employee);
+    } catch (err) {
+      setError(err.message || "Unable to sign in. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "var(--app-bg, #f5f7fb)" }}>
+      <form onSubmit={submit} style={{ width: "min(420px, 100%)", boxSizing: "border-box", background: "var(--panel-bg, #fff)", border: "1px solid rgba(128,128,128,.25)", borderRadius: 16, padding: 28, boxShadow: "0 16px 45px rgba(20,35,60,.08)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 24 }}>
+          <div className="brand-icon"><Bot size={24} /></div>
+          <div><h2 style={{ margin: 0 }}>SmartDesk AI</h2><small style={{ opacity: .7 }}>Employee sign in</small></div>
+        </div>
+        <label style={{ display: "block", fontWeight: 600, marginBottom: 6 }} htmlFor="employee-username">Username</label>
+        <input id="employee-username" autoComplete="username" required value={username} onChange={(e) => setUsername(e.target.value)} style={{ width: "100%", boxSizing: "border-box", padding: "12px 13px", borderRadius: 8, border: "1px solid #cbd2df", marginBottom: 16, font: "inherit" }} />
+        <label style={{ display: "block", fontWeight: 600, marginBottom: 6 }} htmlFor="employee-password">Password</label>
+        <input id="employee-password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: "100%", boxSizing: "border-box", padding: "12px 13px", borderRadius: 8, border: "1px solid #cbd2df", marginBottom: 16, font: "inherit" }} />
+        {error && <div role="alert" style={{ color: "#b42318", marginBottom: 14, fontSize: 14 }}>{error}</div>}
+        <button type="submit" disabled={submitting || !username.trim() || !password} style={{ width: "100%", padding: 12, border: 0, borderRadius: 8, background: "#245bd6", color: "white", fontWeight: 700, cursor: submitting ? "wait" : "pointer" }}>{submitting ? "Signing in…" : "Sign in"}</button>
+        <p style={{ fontSize: 12, opacity: .68, marginTop: 16, lineHeight: 1.5 }}>Use the employee account provided by your SmartDesk administrator.</p>
+      </form>
+    </div>
+  );
+}
+
 export default function App() {
+  const [authLoading, setAuthLoading] = useState(true);
+  const [employee, setEmployee] = useState(null);
   const [jiraStatus, setJiraStatus] = useState({
     connected: false,
     site_name: null,
@@ -630,8 +693,25 @@ export default function App() {
     }
   }
   useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me", { credentials: "include" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!active) return;
+        setEmployee(data?.employee || null);
+        setAuthLoading(false);
+        if (data?.employee) {
     checkHealth();
     checkJiraStatus();
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setEmployee(null);
+          setAuthLoading(false);
+        }
+      });
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     if (
@@ -689,6 +769,7 @@ export default function App() {
           response = await fetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            credentials: "include",
             body: requestBody,
           });
           const raw = await response.text();
@@ -866,6 +947,14 @@ export default function App() {
               "Show my open tickets",
             ]
           : ["Hello", "I need help"];
+
+  if (authLoading) {
+    return <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>Loading employee session…</div>;
+  }
+  if (!employee) {
+    return <EmployeeLogin onAuthenticated={(user) => { setEmployee(user); checkHealth(); checkJiraStatus(); }} />;
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -929,8 +1018,17 @@ export default function App() {
               <UserRound size={17} />
             </div>
             <div>
-              <strong>Demo user</strong>
-              <span>SmartDesk tester</span>
+              <strong>{employee.display_name || employee.username}</strong>
+              <span>{employee.email}</span>
+              <button
+                style={{ marginTop: 8 }}
+                onClick={async () => {
+                  await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+                  setEmployee(null);
+                  setMessages([]);
+                  setJiraStatus({ connected: false, site_name: null });
+                }}
+              >Sign out</button>
             </div>
           </div>
         </div>

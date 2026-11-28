@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
-from backend import jira_auth
+from backend import employee_auth, jira_auth
 from backend.config import logger
 from backend.data import collection_count, load_all_files
 from backend.graph import run_smartdesk_graph
@@ -36,6 +36,11 @@ app = FastAPI(
     description="Hybrid RAG with human-confirmed Jira issue creation.",
     lifespan=lifespan,
 )
+
+
+class EmployeeLoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class ChatRequest(BaseModel):
@@ -91,8 +96,51 @@ def graph_definition():
     }
 
 
+@app.post("/api/auth/login")
+def employee_login(payload: EmployeeLoginRequest, response: Response):
+    try:
+        if employee_auth.login_is_rate_limited(payload.username):
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Please wait 15 minutes and try again.")
+        user = employee_auth.authenticate(payload.username, payload.password)
+        if not user:
+            employee_auth.record_login_failure(payload.username)
+            raise HTTPException(status_code=401, detail="Invalid employee username or password.")
+        employee_auth.clear_login_failures(payload.username)
+        token = employee_auth.create_session(user)
+        employee_auth.set_session_cookie(response, token)
+        return {"authenticated": True, "employee": user}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Employee login failed")
+        raise HTTPException(status_code=503, detail="Employee authentication service is temporarily unavailable.") from exc
+
+
+@app.get("/api/auth/me")
+def employee_me(request: Request):
+    user = employee_auth.require_employee(request)
+    return {"authenticated": True, "employee": user}
+
+
+@app.post("/api/auth/logout")
+def employee_logout(request: Request, response: Response):
+    employee_auth.clear_session(request, response)
+    # Disconnect the Jira session too, so another employee using this browser
+    # cannot inherit the previous employee's Jira connection.
+    jira_auth.disconnect(request)
+    response.delete_cookie(
+        jira_auth.COOKIE_NAME,
+        httponly=True,
+        secure=jira_auth.COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+    return {"authenticated": False, "message": "Employee signed out"}
+
+
 @app.get("/api/jira/login")
 def jira_login(request: Request):
+    employee_auth.require_employee(request)
     return jira_auth.start_login(request)
 
 
@@ -104,6 +152,7 @@ def jira_callback(
     error: str | None = None,
     error_description: str | None = None,
 ):
+    employee_auth.require_employee(request)
     if error:
         logger.warning("Jira OAuth authorization was not completed: %s", error)
         raise HTTPException(
@@ -128,6 +177,7 @@ def jira_callback(
 
 @app.get("/api/jira/status")
 def jira_status(request: Request):
+    employee_auth.require_employee(request)
     session = jira_auth.get_session(request)
     return {
         "connected": bool(session),
@@ -138,6 +188,7 @@ def jira_status(request: Request):
 
 @app.post("/api/jira/logout")
 def jira_logout(request: Request, response: Response):
+    employee_auth.require_employee(request)
     jira_auth.disconnect(request)
     response.delete_cookie(
         jira_auth.COOKIE_NAME,
@@ -151,19 +202,25 @@ def jira_logout(request: Request, response: Response):
 
 @app.post("/chat")
 def chat(request: ChatRequest, http_request: Request):
-    conversation_id = request.conversation_id or str(uuid4())
+    employee = employee_auth.require_employee(http_request)
+    client_conversation_id = request.conversation_id or str(uuid4())
+    # Namespace conversation memory by authenticated username so one employee
+    # cannot read or continue another employee's Redis conversation.
+    conversation_id = f"employee:{employee['username']}:{client_conversation_id}"
     try:
         result = run_smartdesk_graph(
             conversation_id=conversation_id,
             message=request.message,
             intent=request.intent,
-            employee_email=str(request.employee_email) if request.employee_email else None,
+            # The authenticated account is authoritative; never trust an email
+            # supplied by the browser or typed into a ticket preview.
+            employee_email=str(employee["email"]),
             confirm_ticket=request.confirm_ticket,
             ticket_description_override=request.ticket_description_override,
-            ticket_fields=request.ticket_fields,
+            ticket_fields={**(request.ticket_fields or {}), "employee_email": str(employee["email"])},
             jira_session=jira_auth.get_session(http_request),
         )
-        result["conversation_id"] = conversation_id
+        result["conversation_id"] = client_conversation_id
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
