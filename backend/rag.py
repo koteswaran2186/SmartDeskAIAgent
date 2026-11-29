@@ -82,6 +82,7 @@ grounded_chain = RAG_PROMPT | llm.with_structured_output(GroundedAnswer, method=
 RETRIEVAL_K = max(1, int(os.getenv("RAG_TOP_K", "3")))
 BM25_K1 = float(os.getenv("RAG_BM25_K1", "1.5"))
 BM25_B = float(os.getenv("RAG_BM25_B", "0.75"))
+MIN_DENSE_RELEVANCE_SCORE = float(os.getenv("RAG_MIN_DENSE_RELEVANCE_SCORE", "0.10"))
 RRF_CONSTANT = max(1, int(os.getenv("RAG_RRF_CONSTANT", "60")))
 
 _BM25_LOCK = RLock()
@@ -301,6 +302,29 @@ def ask_knowledge_base(question: str) -> dict:
             "answer_generated_by": None,
         }
 
+    # Confidence gate: when dense relevance is weak AND BM25 found no lexical
+    # evidence, do not ask the LLM to infer an answer from unrelated chunks.
+    # BM25-positive matches are retained because exact policy terms can be
+    # important even when embedding similarity is lower.
+    best_dense = max((dense for _doc, _rrf, dense, _bm25 in matches), default=0.0)
+    best_bm25 = max((bm25 for _doc, _rrf, _dense, bm25 in matches), default=0.0)
+    if best_dense < MIN_DENSE_RELEVANCE_SCORE and best_bm25 <= 0.0:
+        return {
+            "answer": "I don't have enough information.",
+            "escalate": True,
+            "sources": [],
+            "retrieved_count": len(matches),
+            "retrieval_status": "below_confidence_threshold",
+            "retrieval_strategy": "hybrid_bm25_dense_rrf",
+            "confidence": {
+                "best_dense_relevance": round(float(best_dense), 6),
+                "best_bm25_score": round(float(best_bm25), 6),
+                "minimum_dense_relevance": MIN_DENSE_RELEVANCE_SCORE,
+            },
+            "generation_status": "not_run_low_confidence",
+            "answer_generated_by": None,
+        }
+
     context = "\n\n--- DOCUMENT ---\n\n".join(
         doc.page_content for doc, _rrf, _dense, _bm25 in matches
     )
@@ -337,6 +361,11 @@ def ask_knowledge_base(question: str) -> dict:
         "retrieved_count": len(matches),
         "retrieval_status": "grounded_answer" if sufficient else "insufficient_evidence",
         "retrieval_strategy": "hybrid_bm25_dense_rrf",
+        "confidence": {
+            "best_dense_relevance": round(float(best_dense), 6),
+            "best_bm25_score": round(float(best_bm25), 6),
+            "minimum_dense_relevance": MIN_DENSE_RELEVANCE_SCORE,
+        },
         "generation_status": "success",
         "answer_generated_by": "gpt-4o",
         "answer_generation_method": "llm_structured_output",

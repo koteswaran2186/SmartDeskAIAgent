@@ -16,7 +16,25 @@ from backend.tracing import traceable
 # Load the project-root .env regardless of the process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
-JIRA_EMAIL_FIELD = os.getenv("JIRA_EMAIL_FIELD", "")
+def _employee_email_field() -> str:
+    """Return the configured Jira employee-email custom field safely.
+
+    Jira custom fields must use their canonical API name (customfield_12345).
+    An empty or malformed value is rejected before creating/searching issues,
+    rather than sending an empty field name or silently searching a different field.
+    """
+    field = os.getenv("JIRA_EMAIL_FIELD", "customfield_10044").strip()
+    if not re.fullmatch(r"customfield_\d+", field):
+        raise RuntimeError(
+            "JIRA_EMAIL_FIELD must be the Jira custom-field API name, "
+            "for example customfield_10044. Configure it in the project-root .env file."
+        )
+    return field
+
+
+def _employee_email_jql_field() -> str:
+    field = _employee_email_field()
+    return f"cf[{field.removeprefix('customfield_')}]"
 
 
 def _jira_read_request(method: str, url: str, **kwargs):
@@ -105,8 +123,8 @@ def create_ticket(
     *,
     summary: str,
     description: str,
-    employee_id: str,
     employee_email: str,
+    employee_id: str = "",
     priority: str = "Medium",
     labels: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -119,8 +137,9 @@ def create_ticket(
     description = (description or "").strip()
     employee_id = (employee_id or "").strip()
     employee_email = (employee_email or "").strip().lower()
-    if not summary or not description or not employee_id or not employee_email:
-        raise ValueError("Summary, description, employee ID and employee email are required.")
+    if not summary or not description or not employee_email:
+        raise ValueError("Summary, description and employee email are required.")
+    email_field = _employee_email_field()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
         raise ValueError("A valid employee email address is required.")
     if priority not in {"Low", "Medium", "High", "Highest"}:
@@ -135,7 +154,7 @@ def create_ticket(
     issue_type = _resolve_issue_type(session, project)
 
     lines = [
-        f"Employee ID: {employee_id}",
+        *([f"Employee ID: {employee_id}"] if employee_id else []),
         f"Employee Email: {employee_email}",
         "Source: SmartDesk AI",
         "",
@@ -150,7 +169,7 @@ def create_ticket(
         "project": {"key": project},
         "issuetype": {"id": issue_type["id"]},
         "summary": summary[:250],
-        JIRA_EMAIL_FIELD: employee_email,
+        email_field: employee_email,
         "description": {
             "type": "doc",
             "version": 1,
@@ -217,7 +236,7 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
         "issue_type": issue_type.get("name"),
         "assignee": assignee.get("displayName") if assignee else None,
         "reporter": (fields.get("reporter") or {}).get("displayName"),
-        "employee_email": fields.get(JIRA_EMAIL_FIELD),
+        "employee_email": fields.get(_employee_email_field()),
         "created": fields.get("created"),
         "updated": fields.get("updated"),
         "url": f"{site_url.rstrip('/')}/browse/{key}" if key else None,
@@ -240,7 +259,7 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     response = _jira_read_request(
         "GET",
         url,
-        params={"fields": "summary,description,status,priority,issuetype,assignee,created,updated"},
+        params={"fields": f"summary,description,status,priority,issuetype,assignee,created,updated,{_employee_email_field()}"},
         headers=_jira_headers(session),
         timeout=30,
     )
@@ -307,7 +326,7 @@ def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
         issue_url,
         params={
             "fields": (
-                "summary,description,status,priority,issuetype,assignee,reporter,created,updated,resolutiondate,labels"
+                f"summary,description,status,priority,issuetype,assignee,reporter,created,updated,resolutiondate,labels,{_employee_email_field()}"
             )
         },
         headers=headers,
@@ -406,7 +425,7 @@ def _search_issues_by_jql(
                 "reporter",
                 "created",
                 "updated",
-                JIRA_EMAIL_FIELD,
+                _employee_email_field(),
             ],
         }
         if next_page_token:
@@ -451,9 +470,9 @@ def get_employee_tickets(
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
         raise ValueError("A valid employee email address is required to search tickets.")
 
-    # customfield_10044 is the Employee Email field populated by SmartDesk ticket creation.
+    # Use the same configured custom field used by ticket creation.
     escaped_email = employee_email.replace("\\", "\\\\").replace('"', '\\"')
-    jql = f'cf[10044] ~ "{escaped_email}" ORDER BY created DESC'
+    jql = f'{_employee_email_jql_field()} ~ "{escaped_email}" ORDER BY created DESC'
     return _search_issues_by_jql(session, jql, max_results=max_results)
 
 

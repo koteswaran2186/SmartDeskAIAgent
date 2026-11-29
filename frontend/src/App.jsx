@@ -175,7 +175,7 @@ function StatusBadge({ status, category }) {
   );
 }
 
-function TicketSelection({ tickets}) {
+function TicketSelection({ tickets, onViewTicket }) {
   return (
     <div className="ticket-status-list">
       {tickets.map((ticket, index) => (
@@ -199,6 +199,21 @@ function TicketSelection({ tickets}) {
             Priority: {ticket.priority || "Not set"} · Created:{" "}
             {fmtDate(ticket.created)} · Updated: {fmtDate(ticket.updated)}
           </small>
+          <div style={{ ...ui.row, marginTop: 10 }}>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onViewTicket?.(ticket.key)}
+              disabled={!ticket.key || !onViewTicket}
+            >
+              View details and comments
+            </button>
+            {ticket.url && (
+              <a href={ticket.url} target="_blank" rel="noreferrer">
+                Open in Jira
+              </a>
+            )}
+          </div>
         </div>
       ))}
     </div>
@@ -351,12 +366,6 @@ function AssistantContent({ payload }) {
       )}
       {payload?.type === "ticket_confirmation" && payload?.ticket_preview && (
         <div className="ticket-preview">
-          <strong>Ticket preview — please review</strong>
-          {payload.message && (
-            <p className="ticket-preview-message" role="status">
-              {payload.message}
-            </p>
-          )}
           <label className="ticket-description-label">Issue summary *</label>
           <input
             className={`ticket-description-edit ${fieldErrors.summary ? "ticket-field-invalid" : ""}`}
@@ -405,7 +414,7 @@ function AssistantContent({ payload }) {
               {fieldErrors.description}
             </small>
           )}
-          <label className="ticket-description-label">Employee ID *</label>
+          <label className="ticket-description-label">Employee ID (optional)</label>
           <input
             className={`ticket-description-edit ${fieldErrors.employee_id ? "ticket-field-invalid" : ""}`}
             value={employeeId}
@@ -416,7 +425,7 @@ function AssistantContent({ payload }) {
             onChange={(e) =>
               updateRequiredField("employee_id", setEmployeeId)(e.target.value)
             }
-            placeholder="Enter your employee ID"
+            placeholder="Enter employee ID if available"
           />
           {fieldErrors.employee_id && (
             <small
@@ -465,15 +474,6 @@ function AssistantContent({ payload }) {
               <option key={x}>{x}</option>
             ))}
           </select>
-          <label className="ticket-description-label">
-            Labels (comma-separated)
-          </label>
-          <input
-            className="ticket-description-edit"
-            value={labels}
-            onChange={(e) => setLabels(e.target.value)}
-            placeholder="IT-Support, Payroll"
-          />
           <p>
             <b>Category:</b> {payload.ticket_preview.category}
           </p>
@@ -504,7 +504,6 @@ function AssistantContent({ payload }) {
               Cancel
             </button>
           </div>
-          <small>No Jira issue is created until you select Confirm.</small>
         </div>
       )}
       {payload?.type === "duplicate_ticket_found" &&
@@ -553,6 +552,14 @@ function AssistantContent({ payload }) {
               category={payload.ticket.status_category}
             />
           </p>
+        </div>
+      )}
+      {payload?.type === "ticket_status" && Array.isArray(payload.tickets) && payload.tickets.length > 0 && (
+        <div className="ticket-status-results">
+          <TicketSelection
+            tickets={payload.tickets}
+            onViewTicket={payload.onViewTicket}
+          />
         </div>
       )}
       {payload?.type === "ticket_details" && payload.ticket && (

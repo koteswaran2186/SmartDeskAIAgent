@@ -225,7 +225,7 @@ def _preview_payload(conversation_id: str, pending: dict) -> dict:
             "labels": pending.get("labels", []),
             "original_query": pending.get("original_query", ""),
         },
-        "message": "Please preview the ticket details. No Jira ticket has been created. Select Confirm to create it or Cancel to discard the request.",
+        "message": "Here is the ticket I will create for you. Shall i go ahead?",
     }
 
 
@@ -380,7 +380,6 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
     required_fields = {
         "summary": "Issue summary is required.",
         "description": "Issue description is required.",
-        "employee_id": "Employee ID is required.",
         "employee_email": "Employee email is required.",
     }
     field_errors = {
@@ -457,7 +456,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
             jira_session,
             summary=pending["summary"],
             description=pending["description"],
-            employee_id=pending["employee_id"],
+            employee_id=pending.get("employee_id", ""),
             employee_email=pending["employee_email"],
             priority=pending.get("priority", "Medium"),
             labels=pending.get("labels", []),
@@ -518,7 +517,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
                 "message": (
                     "Jira did not return a definitive result. The ticket may already exist. Check Jira for a matching issue before trying again."
                     if ambiguous
-                    else "Jira could not create the ticket. Check the Jira connection, project permissions and required fields, then correct the issue and try again."
+                    else "Jira could not create the ticket due to required fields that must be filled. Please provide it and try again."
                 ),
                 "retryable": not ambiguous,
                 "error": error_text[:500],
@@ -597,13 +596,24 @@ def explicit_ticket_agent(state: SmartDeskState) -> dict:
     """Only prepare a ticket preview when Jira is already connected."""
     conversation_id = state["conversation_id"]
     if not state.get("jira_session"):
-        # Do not leave a pending draft behind while the employee connects Jira.
+        # Do not create a preview that cannot be submitted. Ask the employee to
+        # connect Jira first, then let them repeat the request.
         def update(memory: dict[str, Any]) -> dict[str, Any]:
             memory.pop("pending_ticket", None)
             memory.pop("completed_ticket", None)
             return memory
 
         session_store.update(conversation_id, update)
+        return {
+            "response": {
+                "type": "jira_not_connected",
+                "requires_confirmation": False,
+                "message": (
+                    "Please connect your Jira account first. Once connected, "
+                    "submit your support request again and I will prepare a ticket preview."
+                ),
+            }
+        }
 
     # Explicit user request + active Jira session: show preview, then require confirmation.
     issue_context = _conversation_user_context(
@@ -866,10 +876,7 @@ def build_smartdesk_graph():
 smartdesk_graph = build_smartdesk_graph()
 
 
-@traceable(
-    name="SmartDesk Request", run_type="chain", tags=["smartdesk", "langgraph", "employee-support"]
-)
-def run_smartdesk_graph(
+def _run_smartdesk_graph_impl(
     *,
     conversation_id: str,
     message: str,
@@ -996,3 +1003,34 @@ def run_smartdesk_graph(
             "context": "\n\n".join(s.get("excerpt", "") for s in sources),
         }
     return response
+
+
+@traceable(
+    name="SmartDesk Request",
+    run_type="chain",
+    tags=["smartdesk", "langgraph", "employee-support"],
+)
+def run_smartdesk_graph(
+    *,
+    conversation_id: str,
+    message: str,
+    intent: Intent = "knowledge",
+    employee_email: str | None = None,
+    confirm_ticket: bool | None = None,
+    ticket_description_override: str | None = None,
+    ticket_fields: dict | None = None,
+    jira_session: dict | None = None,
+    return_debug: bool = False,
+) -> dict:
+    """Trace one privacy-filtered root run; suppress raw nested child payloads."""
+    return _run_smartdesk_graph_impl(
+        conversation_id=conversation_id,
+        message=message,
+        intent=intent,
+        employee_email=employee_email,
+        confirm_ticket=confirm_ticket,
+        ticket_description_override=ticket_description_override,
+        ticket_fields=ticket_fields,
+        jira_session=jira_session,
+        return_debug=return_debug,
+    )

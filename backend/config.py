@@ -39,10 +39,11 @@ if LANGSMITH_TRACING and not LANGSMITH_API_KEY:
 else:
     os.environ["LANGSMITH_TRACING"] = "true" if LANGSMITH_TRACING else "false"
 
-# Hide all trace inputs/outputs globally, including automatic LangChain and
-# LangGraph child runs. Execution metadata and supported usage metrics remain.
-os.environ.setdefault("LANGSMITH_HIDE_INPUTS", "true")
-os.environ.setdefault("LANGSMITH_HIDE_OUTPUTS", "true")
+# The SmartDesk root trace uses explicit allowlists in backend/tracing.py.
+# Nested LangChain/LangGraph tracing is disabled inside the root workflow so
+# raw prompts, retrieved KB context, employee data and Jira payloads are not sent.
+os.environ["LANGSMITH_HIDE_INPUTS"] = "false"
+os.environ["LANGSMITH_HIDE_OUTPUTS"] = "false"
 os.environ.setdefault("LANGSMITH_PROJECT", "")
 
 
@@ -60,7 +61,6 @@ def get_logger(name: str) -> logging.Logger:
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     return logger
-
 
 logger = get_logger("config")
 
