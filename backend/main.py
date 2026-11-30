@@ -15,12 +15,13 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
 from backend import employee_auth, jira_auth
-from backend.config import logger
+from backend.config import get_logger,logger
 from backend.data import collection_count, load_all_files
 from backend.graph import run_smartdesk_graph
 from backend.session_store import session_store
 from backend.tracing import tracing_status
 
+logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -69,7 +70,6 @@ class ChatRequest(BaseModel):
     confirm_ticket: bool | None = None
     ticket_description_override: str | None = None
     ticket_fields: dict | None = None
-
 
 @app.get("/health")
 def health():
@@ -224,6 +224,9 @@ def chat(request: ChatRequest, http_request: Request):
     # Namespace conversation memory by authenticated username so one employee
     # cannot read or continue another employee's Redis conversation.
     conversation_id = f"employee:{employee['username']}:{client_conversation_id}"
+    logger.info(
+                "Chat is initialized",
+            )
     try:
         result = run_smartdesk_graph(
             conversation_id=conversation_id,

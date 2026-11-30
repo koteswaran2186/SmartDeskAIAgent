@@ -24,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 from backend.config import llm  # noqa: E402
-from backend.eval_dataset import load_dataset_to_langsmith  # noqa: E402
+from backend.evaluation.eval_dataset import load_dataset_to_langsmith  # noqa: E402
 from backend.graph import run_smartdesk_graph  # noqa: E402
 
 # Deterministic Jira fixture so ticket_status tests never hit live Jira Cloud
