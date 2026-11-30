@@ -870,3 +870,28 @@ textarea {
   background: #fef3f2;
   color: #b42318;
 }
+
+/* Simplified Jira ticket selection list */
+.ticket-status-list {
+  display: block;
+  margin-top: 10px;
+}
+.ticket-status-item {
+  border: 0;
+  border-radius: 0;
+  padding: 4px 0;
+  margin: 0;
+  background: transparent;
+}
+.ticket-status-item p,
+.ticket-status-item small {
+  display: inline;
+}
+.ticket-list-number {
+  display: inline-block;
+  min-width: 22px;
+}
+.ticket-selection-question {
+  margin: 16px 0 0;
+  font-weight: 600;
+}

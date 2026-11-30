@@ -554,22 +554,6 @@ function AssistantContent({ payload }) {
           </p>
         </div>
       )}
-      {payload?.type === "ticket_status" && Array.isArray(payload.tickets) && payload.tickets.length > 0 && (
-        <div className="ticket-status-results">
-          <TicketSelection
-            tickets={payload.tickets}
-            onViewTicket={payload.onViewTicket}
-          />
-        </div>
-      )}
-      {payload?.type === "ticket_details" && payload.ticket && (
-        <div className="ticket-details-results">
-          <strong>Ticket Details</strong>
-          <TicketDetails
-            ticket={payload.ticket}
-          />
-        </div>
-      )}
       {payload?.type === "ticket_status_error" && (
         <div className="notice">
           <Activity size={16} /> {payload.message}
