@@ -11,6 +11,8 @@ import math
 import os
 import re
 from collections import Counter
+from contextvars import ContextVar
+from contextlib import contextmanager
 from threading import RLock
 from typing import Any, cast
 
@@ -79,7 +81,35 @@ Retrieved knowledge-base documents:
 
 grounded_chain = RAG_PROMPT | llm.with_structured_output(GroundedAnswer, method="function_calling")
 
-RETRIEVAL_K = max(1, int(os.getenv("RAG_TOP_K", "3")))
+MAX_RETRIEVAL_SOURCES = 3
+RETRIEVAL_K = min(MAX_RETRIEVAL_SOURCES, max(1, int(os.getenv("RAG_TOP_K", "3"))))
+
+
+class _RetrievalBudget:
+    def __init__(self, remaining: int):
+        self.remaining = max(0, min(int(remaining), 3))
+        self.lock = RLock()
+
+    def take(self, requested: int) -> int:
+        with self.lock:
+            granted = min(max(0, requested), self.remaining)
+            self.remaining -= granted
+            return granted
+
+
+_ACTIVE_RETRIEVAL_BUDGET: ContextVar[_RetrievalBudget | None] = ContextVar(
+    "smartdesk_retrieval_budget", default=None
+)
+
+
+@contextmanager
+def retrieval_budget(max_sources: int = 3):
+    """Apply one shared source budget to all RAG calls in a single graph request."""
+    token = _ACTIVE_RETRIEVAL_BUDGET.set(_RetrievalBudget(min(max_sources, 3)))
+    try:
+        yield
+    finally:
+        _ACTIVE_RETRIEVAL_BUDGET.reset(token)
 BM25_K1 = float(os.getenv("RAG_BM25_K1", "1.5"))
 BM25_B = float(os.getenv("RAG_BM25_B", "0.75"))
 MIN_DENSE_RELEVANCE_SCORE = float(os.getenv("RAG_MIN_DENSE_RELEVANCE_SCORE", "0.10"))
@@ -217,7 +247,13 @@ def retrieve_knowledge(
         logger.warning("Chroma collection is empty; no documents can be retrieved.")
         return []
 
-    top_k = max(1, min(k or RETRIEVAL_K, count))
+    top_k = max(1, min(int(k or RETRIEVAL_K), MAX_RETRIEVAL_SOURCES, count))
+    budget = _ACTIVE_RETRIEVAL_BUDGET.get()
+    if budget is not None:
+        top_k = budget.take(top_k)
+        if top_k <= 0:
+            logger.info("SmartDesk request retrieval budget exhausted; skipping additional RAG retrieval.")
+            return []
     candidate_k = min(count, max(top_k * 4, 20))
 
     dense_results: list[tuple[Document, float]] = []

@@ -472,7 +472,7 @@ def get_employee_tickets(
 
     # Use the same configured custom field used by ticket creation.
     escaped_email = employee_email.replace("\\", "\\\\").replace('"', '\\"')
-    jql = f'{_employee_email_jql_field()} ~ "{escaped_email}" ORDER BY created DESC'
+    jql = f'{_employee_email_jql_field()} = "{escaped_email}" ORDER BY created DESC'
     return _search_issues_by_jql(session, jql, max_results=max_results)
 
 
@@ -485,14 +485,22 @@ def search_tickets_by_query(
     session: dict,
     query: str,
     max_results: int = 100,
+    employee_email: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Find existing Jira issues whose indexed text matches a user's issue query."""
+    """Find matching issues, strictly scoped to the authenticated employee."""
     query = (query or "").strip()
     if len(query) < 3:
         raise ValueError(
             "Please provide at least three characters describing the issue to search Jira."
         )
-    # Escape JQL string literals to prevent user text from changing the query structure.
+    employee_email = (employee_email or "").strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
+        raise PermissionError("Authenticated employee identity is required for Jira issue search.")
+    # Escape JQL string literals to prevent user text from changing query structure.
     escaped_query = query.replace("\\", "\\\\").replace('"', '\\"')
-    jql = f'text ~ "{escaped_query}" ORDER BY created DESC'
+    escaped_email = employee_email.replace("\\", "\\\\").replace('"', '\\"')
+    jql = (
+        f'text ~ "{escaped_query}" AND '
+        f'{_employee_email_jql_field()} = "{escaped_email}" ORDER BY created DESC'
+    )
     return _search_issues_by_jql(session, jql, max_results=max_results)

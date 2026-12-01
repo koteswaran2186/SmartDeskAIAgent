@@ -871,7 +871,6 @@ export default function App() {
       }
       setMessages((prev) => {
         const createdMessage = { role: "assistant", payload };
-
         // A disconnected/expired Jira session invalidates any ticket preview.
         // Remove every stale preview card so the employee sees only the
         // connection prompt and must submit a fresh request after OAuth.

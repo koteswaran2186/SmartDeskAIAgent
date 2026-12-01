@@ -21,18 +21,18 @@ except ImportError:
     tracing_context = None
     LANGSMITH_SDK_AVAILABLE = False
 
-_EMAIL_RE = re.compile(r"\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", re.I)
+_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 _SECRET_RE = re.compile(
     r"(?i)(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|authorization|"
-    r"password|client[_ -]?secret)\\s*[:=]\\s*[^\\s,;]+"
+    r"password|client[_ -]?secret)\s*[:=]\s*[^\s,;]+"
 )
-_LONG_TOKEN_RE = re.compile(r"\\b(?:eyJ[A-Za-z0-9_-]{20,}|[A-Fa-f0-9]{32,})\\b")
+_LONG_TOKEN_RE = re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{20,}|[A-Fa-f0-9]{32,})\b")
 
 
 def _safe_text(value: Any, limit: int = 500) -> str:
     text = str(value or "")
     text = _EMAIL_RE.sub("[EMAIL]", text)
-    text = _SECRET_RE.sub(r"\\1=[REDACTED]", text)
+    text = _SECRET_RE.sub(r"\1=[REDACTED]", text)
     text = _LONG_TOKEN_RE.sub("[TOKEN]", text)
     return text[:limit]
 
@@ -47,9 +47,6 @@ def _redacted_inputs(inputs: Any) -> dict[str, Any]:
         "knowledge", "create_ticket", "ticket_status", "other"
     }:
         safe["intent"] = intent
-    message = inputs.get("message")
-    if isinstance(message, str):
-        safe["message"] = _safe_text(message, 350)
     confirm = inputs.get("confirm_ticket")
     if isinstance(confirm, bool) or confirm is None:
         safe["confirm_ticket"] = confirm
@@ -66,11 +63,6 @@ def _redacted_outputs(outputs: Any) -> dict[str, Any]:
     response_type = outputs.get("type")
     if isinstance(response_type, str):
         safe["type"] = _safe_text(response_type, 60)
-    for key in ("answer", "message"):
-        value = outputs.get(key)
-        if isinstance(value, str) and value.strip():
-            safe[key] = _safe_text(value, 500)
-            break
     # A ticket key is deliberately omitted: it can reveal internal Jira data.
     if not safe:
         safe["result"] = "[OUTPUT OMITTED: no safe summary fields]"
@@ -108,8 +100,8 @@ def tracing_status() -> dict[str, Any]:
         "sdk_available": LANGSMITH_SDK_AVAILABLE,
         "project": os.getenv("LANGSMITH_PROJECT", ""),
         "payload_redaction": True,
-        "trace_payload_mode": "allowlisted_root_only",
+        "trace_payload_mode": "metadata_only_allowlist",
         "nested_tracing": "disabled_for_privacy",
-        "hide_inputs": os.getenv("LANGSMITH_HIDE_INPUTS", "false").lower() == "true",
-        "hide_outputs": os.getenv("LANGSMITH_HIDE_OUTPUTS", "false").lower() == "true",
+        "hide_inputs": os.getenv("LANGSMITH_HIDE_INPUTS", "true").lower() == "false",
+        "hide_outputs": os.getenv("LANGSMITH_HIDE_OUTPUTS", "true").lower() == "false",
     }

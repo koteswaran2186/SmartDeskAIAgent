@@ -42,8 +42,8 @@ else:
 # The SmartDesk root trace uses explicit allowlists in backend/tracing.py.
 # Nested LangChain/LangGraph tracing is disabled inside the root workflow so
 # raw prompts, retrieved KB context, employee data and Jira payloads are not sent.
-os.environ["LANGSMITH_HIDE_INPUTS"] = "false"
-os.environ["LANGSMITH_HIDE_OUTPUTS"] = "false"
+os.environ["LANGSMITH_HIDE_INPUTS"] = os.getenv("LANGSMITH_HIDE_INPUTS", "false")
+os.environ["LANGSMITH_HIDE_OUTPUTS"] = os.getenv("LANGSMITH_HIDE_OUTPUTS", "false")
 os.environ.setdefault("LANGSMITH_PROJECT", "")
 
 

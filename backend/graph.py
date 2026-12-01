@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import operator
+from contextlib import nullcontext
 import os
 import re
 import time
-from typing import Any, Literal, TypedDict, cast
+from typing import Annotated, Any, Literal, TypedDict, cast
 
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command, Send
 
 from backend.config import LANGSMITH_PROJECT, llm, logger
 from backend.guardrails import check_input
@@ -20,17 +26,20 @@ from backend.jira_service import (
 from backend.prompts import (
     CONTEXTUAL_QUERY_PROMPT,
     DUPLICATE_CHECK_PROMPT,
-    GENERAL_CHAT_PROMPT,
+    MULTI_AGENT_ROUTER_PROMPT,
+    MULTI_AGENT_SYNTHESIS_PROMPT,
     QUERY_INTENT_PROMPT,
+    SPECIALIST_AGENT_PROMPTS,
     TICKET_EXPLANATION_PROMPT,
     TICKET_PROMPT,
     ContextualQuery,
     DuplicateTicketDecision,
+    MultiAgentRoutingDecision,
     QueryIntentDecision,
     TicketDraft,
     TicketExplanation,
 )
-from backend.rag import ask_knowledge_base
+from backend.rag import ask_knowledge_base, retrieval_budget
 from backend.retry import retry_call
 from backend.session_store import (
     _clear_pending_ticket,
@@ -40,10 +49,14 @@ from backend.session_store import (
     _set_pending_ticket,
     session_store,
 )
-from backend.tools import build_jira_ticket_status_tool
-from backend.tracing import traceable
+from backend.tools import (
+    build_jira_agent_tools,
+    build_jira_ticket_status_tool,
+    build_knowledge_agent_tool,
+)
+from backend.tracing import traceable, tracing_context
 
-Intent = Literal["knowledge", "create_ticket", "ticket_status", "other"]
+Intent = Literal["knowledge", "create_ticket", "ticket_status", "other", "greeting"]
 
 
 # The prompt template converts the input dictionary into LangChain messages
@@ -207,6 +220,10 @@ class SmartDeskState(TypedDict, total=False):
     conversation_history: list[dict[str, Any]]
     last_ticket_key: str | None
     active_issue_context: str
+    task_description: str
+    selected_agents: list[str]
+    agent_results: Annotated[list[dict[str, Any]], operator.add]
+    agent_errors: Annotated[list[str], operator.add]
 
 
 def _preview_payload(conversation_id: str, pending: dict) -> dict:
@@ -552,6 +569,8 @@ def knowledgeBase_agent(state: SmartDeskState) -> dict:
 
     try:
         result = ask_knowledge_base(retrieval_query)
+        result["sources"] = result.get("sources", [])[:3]
+        result["retrieved_count"] = len(result["sources"])
     except Exception as exc:
         logger.exception("Knowledge-base request failed")
         return {
@@ -688,7 +707,7 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
     try:
         if key_match:
             issue_key = key_match.group(1)
-            status_tool = build_jira_ticket_status_tool(session)
+            status_tool = build_jira_ticket_status_tool(session, state.get("employee_email"))
             ticket = status_tool.invoke({"issue_key": issue_key})
             answer = _explain_ticket_data(
                 f"Explain the latest Jira ticket details for {ticket['key']}.",
@@ -704,11 +723,6 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
             }
 
         email = state.get("employee_email")
-        if not email:
-            email_match = re.search(
-                r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", message, re.IGNORECASE
-            )
-            email = email_match.group(0).strip().lower() if email_match else None
 
         if email:
             # Return the full historical result set (up to the Jira search safety cap).
@@ -743,7 +757,7 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
                     ),
                 }
             }
-        tickets = search_tickets_by_query(session, query, max_results=100)
+        tickets = search_tickets_by_query(session, query, max_results=100, employee_email=state.get("employee_email"))
         answer = _explain_ticket_data(
             f"Summarize Jira tickets matching this issue description: {query}",
             tickets,
@@ -771,106 +785,322 @@ def clarification_node(state: SmartDeskState) -> dict:
     return {
         "response": {
             "type": "clarification",
-            "message": "Sorry i don't know. Please ask anything related to HR, IT, payroll, onboarding or company-policy question, or describe a support issue.",
+            "message": "Sorry I don't know. I can only help with HR, IT, payroll, onboarding, company policies, and Jira tickets. Please ask me something related to those areas.",
         }
     }
 
 
 def route_by_intent(state: SmartDeskState) -> str:
-    # Continue a pending ticket flow when the employee supplies an email, even
-    # though confirm_ticket remains None. Never rerun RAG for that follow-up.
+    # A pending preview always resumes the existing confirmation workflow.
     if (
         state.get("confirm_ticket") is not None
         or _get_pending_ticket(state.get("conversation_id", "")) is not None
     ):
         return "confirmation"
 
-    message = (state.get("message") or "").casefold()
-    ticket_lookup_phrases = (
-        "jira ticket",
-        "jira issue",
-        "existing ticket",
-        "existing jira",
-        "ticket status",
-        "show my tickets",
-        "list my tickets",
-        "show tickets",
-        "list tickets",
-        "find tickets",
-        "search jira",
-        "ticket created",
-        "tickets created",
-        "ticket raised",
-        "tickets raised",
-        "is there a jira",
-        "jira created for",
-        "was this issue logged",
-        "was a ticket created",
-        "tickets for",
-        "ticket for employee",
-        "employee tickets",
-        "does a ticket exist",
-        "is there a ticket",
-        "check if ticket",
-        "list all tickets",
-        "show all tickets",
-    )
-    jira_lookup_language = "jira" in message and any(
-        word in message
-        for word in (
-            "created",
-            "exists",
-            "ticket",
-            "issue",
-            "search",
-            "find",
-            "show",
-            "list",
-            "raised",
+    # Out-of-scope requests must never reach a general-purpose LLM or specialist.
+    if state.get("intent") == "other":
+        return "other"
+
+    # Supported employee-support requests and simple greetings go through the graph.
+    return "orchestrator"
+
+
+_ROUTER_CHAIN = MULTI_AGENT_ROUTER_PROMPT | llm.with_structured_output(MultiAgentRoutingDecision, method="function_calling")
+_SYNTHESIS_CHAIN = MULTI_AGENT_SYNTHESIS_PROMPT | llm
+
+
+def orchestrator_node(state: SmartDeskState):
+    """Dispatch only supported employee-support tasks or simple greetings."""
+    # Greetings are the only messages allowed to reach the general-conversation agent.
+    # Bypass the LLM router so it cannot reinterpret unrelated requests as casual chat.
+    if state.get("intent") == "greeting":
+        task = type("GreetingTask", (), {
+            "agent": "general_conversation_agent",
+            "task": state.get("message", ""),
+        })()
+        return Command(
+            update={"selected_agents": [task.agent], "agent_results": [], "agent_errors": []},
+            goto=[Send(task.agent, {
+                "conversation_id": state.get("conversation_id"),
+                "message": state.get("message", ""),
+                "employee_email": state.get("employee_email"),
+                "jira_session": state.get("jira_session"),
+                "conversation_history": state.get("conversation_history", []),
+                "last_ticket_key": state.get("last_ticket_key"),
+                "active_issue_context": state.get("active_issue_context", ""),
+                "ticket_fields": state.get("ticket_fields"),
+                "task_description": task.task,
+            })],
         )
+
+    try:
+        decision = retry_call(
+            lambda: _ROUTER_CHAIN.invoke({
+                "conversation": _conversation_transcript(state.get("conversation_history", [])),
+                "message": state.get("message", ""),
+            }),
+            name="Multi-agent orchestration", attempts=2,
+        )
+        tasks = decision.tasks
+    except Exception:
+        logger.exception("Multi-agent routing failed; falling back to the existing intent handler.")
+        # Conservative fallback: never send an unclassified request to HR or
+        # general chat merely because the routing model failed.
+        fallback_message = state.get("message", "")
+        fallback = None
+        if state.get("intent") == "create_ticket":
+            fallback = "ticket_creation_agent"
+        elif state.get("intent") == "ticket_status" or re.search(
+            r"\b(jira|ticket|issue|status|progress)\b", fallback_message, re.I
+        ):
+            fallback = "jira_agent"
+        elif state.get("intent") == "knowledge" and re.search(
+            r"\b(vpn|laptop|wifi|wi-fi|computer|software|login|password|access|network|printer|device|email|outlook|mfa|system)\b",
+            fallback_message, re.I
+        ):
+            fallback = "it_support_agent"
+        elif state.get("intent") == "knowledge" and re.search(
+            r"\b(hr|leave|sick leave|casual leave|earned leave|payroll|salary|payslip|reimbursement|onboarding|benefit|policy|work from home|wfh|probation|maternity|paternity|tax declaration)\b",
+            fallback_message, re.I
+        ):
+            fallback = "hr_policy_agent"
+        tasks = (
+            [type("FallbackTask", (), {"agent": fallback, "task": fallback_message})()]
+            if fallback else []
+        )
+
+    # Enforce ticket creation only for an explicit request, regardless of model routing.
+    explicit_ticket = state.get("intent") == "create_ticket" or bool(re.search(
+        r"\b(create|raise|log|open|submit)\b.{0,35}\b(ticket|jira issue)\b|\b(ticket|jira issue)\b.{0,35}\b(create|raise|log|open|submit)\b",
+        state.get("message", ""), re.IGNORECASE
+    ))
+    safe_tasks = []
+    for task in tasks:
+        agent = task.agent
+        if agent == "ticket_creation_agent" and not explicit_ticket:
+            continue
+        if agent in {"hr_policy_agent", "it_support_agent", "jira_agent", "ticket_creation_agent", "general_conversation_agent"}:
+            safe_tasks.append(task)
+    if not safe_tasks:
+        # Never fall back to a free-form chat model for a request with no valid route.
+        return Command(
+            update={"response": clarification_node(state)["response"]},
+            goto=END,
+        )
+
+    sends = [
+        Send(task.agent, {
+            "conversation_id": state.get("conversation_id"),
+            "message": state.get("message", ""),
+            "employee_email": state.get("employee_email"),
+            "jira_session": state.get("jira_session"),
+            "conversation_history": state.get("conversation_history", []),
+            "last_ticket_key": state.get("last_ticket_key"),
+            "active_issue_context": state.get("active_issue_context", ""),
+            "ticket_fields": state.get("ticket_fields"),
+            "task_description": task.task,
+        }) for task in safe_tasks
+    ]
+    selected = [task.agent for task in safe_tasks]
+    logger.info("SmartDesk orchestrator selected agents: %s", selected)
+    return Command(update={"selected_agents": selected, "agent_results": [], "agent_errors": []}, goto=sends)
+
+
+def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[Any]) -> dict[str, Any]:
+    """Run a bounded specialist tool loop; each tool is scoped to the current request/session."""
+    task = state.get("task_description") or state.get("message", "")
+    if not agent_tools:
+        result = llm.invoke([
+            SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name]),
+            HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}"),
+        ])
+        return {"answer": str(result.content), "sources": []}
+
+    model = llm.bind_tools(agent_tools)
+    messages = [
+        SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name] + " Use your tools when evidence or Jira records are needed. Do not exceed the available tools."),
+        HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}"),
+    ]
+    tools_by_name = {item.name: item for item in agent_tools}
+    collected_sources: list[dict[str, Any]] = []
+    last_content = ""
+    for _ in range(4):
+        ai_message = model.invoke(messages)
+        messages.append(ai_message)
+        calls = getattr(ai_message, "tool_calls", []) or []
+        if not calls:
+            last_content = str(ai_message.content or "")
+            break
+        for call in calls:
+            name = call.get("name")
+            if name not in tools_by_name:
+                output = "Tool unavailable for this specialist."
+            else:
+                try:
+                    output = tools_by_name[name].invoke(call.get("args") or {})
+                    if isinstance(output, str):
+                        try:
+                            parsed_output = json.loads(output)
+                            if isinstance(parsed_output, dict):
+                                for source in parsed_output.get("sources", []) or []:
+                                    if source not in collected_sources and len(collected_sources) < 3:
+                                        collected_sources.append(source)
+                        except (ValueError, TypeError):
+                            pass
+                except Exception:
+                    logger.exception("Specialist tool failed: %s", name)
+                    output = {"error": "The requested service is temporarily unavailable."}
+            messages.append(ToolMessage(content=str(output)[:12000], tool_call_id=call.get("id", "")))
+    if not last_content:
+        # One final model pass after the bounded tool loop; no further tool execution.
+        messages.append(SystemMessage(content="Provide the best evidence-based answer from the tool results already received. Do not request more tools."))
+        final = llm.invoke(messages)
+        last_content = str(final.content or "")
+    return {"answer": last_content, "sources": collected_sources}
+
+
+def hr_policy_agent(state: SmartDeskState) -> dict:
+    logger.info("Specialist started: hr_policy_agent")
+    result = _run_tool_agent("hr_policy_agent", state, [build_knowledge_agent_tool("HR, payroll, leave, onboarding and company policy")])
+    return {"agent_results": [{"agent": "hr_policy_agent", "task": state.get("task_description", ""), **result}]}
+
+
+def it_support_agent(state: SmartDeskState) -> dict:
+    logger.info("Specialist started: it_support_agent")
+    result = _run_tool_agent("it_support_agent", state, [build_knowledge_agent_tool("IT support, VPN, devices, software, access and troubleshooting")])
+    return {"agent_results": [{"agent": "it_support_agent", "task": state.get("task_description", ""), **result}]}
+
+
+def jira_agent(state: SmartDeskState) -> dict:
+    logger.info("Specialist started: jira_agent; authenticated_session=%s", bool(state.get("jira_session")))
+    session = state.get("jira_session")
+    if not session:
+        result = {"answer": "Jira is not connected. Please connect your Jira account to look up tickets.", "sources": []}
+    else:
+        result = _run_tool_agent("jira_agent", state, build_jira_agent_tools(session, state.get("employee_email")))
+    return {"agent_results": [{"agent": "jira_agent", "task": state.get("task_description", ""), **result}]}
+
+
+def ticket_creation_agent(state: SmartDeskState) -> dict:
+    logger.info("Specialist started: ticket_creation_agent; preview_only=true")
+    # This calls the existing preview path only. Actual create_ticket remains behind
+    # _confirmation_agent's server-side validation, duplicate check and Jira session.
+    result = explicit_ticket_agent(state)
+    response = result.get("response", {})
+    return {"agent_results": [{"agent": "ticket_creation_agent", "task": state.get("task_description", ""), "answer": response.get("message", "Ticket preview prepared."), "sources": [], "response": response}]}
+
+
+def general_conversation_agent(state: SmartDeskState) -> dict:
+    logger.info("Specialist started: general_conversation_agent")
+    result = _run_tool_agent("general_conversation_agent", state, [])
+    return {"agent_results": [{"agent": "general_conversation_agent", "task": state.get("task_description", ""), **result}]}
+
+
+def synthesizer_node(state: SmartDeskState) -> dict:
+    """Merge parallel specialist outputs with a maximum of 3 unique knowledge sources."""
+
+    results = state.get("agent_results", [])
+
+    if not results:
+        return {
+            "response": {
+                "type": "error",
+                "message": "No specialist agent returned a result. Please try again."
+            }
+        }
+
+    sources = []
+    for result in results:
+        for source in result.get("sources", []) or []:
+            if source not in sources and len(sources) < 3:
+                sources.append(source)
+
+    usable = [
+        {
+            "agent": r.get("agent"),
+            "task": r.get("task", ""),
+            "answer": r.get("answer", ""),
+            "sources": sources,
+        }
+        for r in results
+    ]
+
+    ticket_result = next(
+        (
+            r.get("response")
+            for r in results
+            if r.get("agent") == "ticket_creation_agent" and r.get("response")
+        ),
+        None,
     )
-    email_only = bool(re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", message.strip()))
-    email_ticket_request = bool(
-        re.search(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", message)
-    ) and any(word in message for word in ("ticket", "jira", "list", "show", "raised", "created"))
-    if state.get("intent") == "knowledge" and (
-        any(phrase in message for phrase in ticket_lookup_phrases)
-        or jira_lookup_language
-        or email_only
-        or email_ticket_request
-    ):
-        return "ticket_status"
+
+    if len(usable) == 1:
+        answer = usable[0]["answer"]
+    else:
+        try:
+            merged = retry_call(
+                lambda: _SYNTHESIS_CHAIN.invoke({
+                    "message": state.get("message", ""),
+                    "results": str(usable)[:24000],
+                }),
+                name="Multi-agent response synthesis",
+                attempts=2,
+            )
+            answer = str(merged.content or "").strip()
+
+        except Exception:
+            logger.exception("Synthesis failed; using labelled specialist responses.")
+            answer = "\n\n".join(
+                f"**{r['agent'].replace('_', ' ').title()}**\n{r['answer']}"
+                for r in usable
+            )
+
+    if ticket_result:
+        ticket_result = dict(ticket_result)
+        ticket_result["answer"] = answer
+        ticket_result["agent_answers"] = usable
+        ticket_result["sources"] = sources
+        ticket_result["retrieved_count"] = len(sources)
+
+        return {"response": ticket_result}
 
     return {
-        "knowledge": "knowledge",
-        "create_ticket": "explicit_ticket",
-        "ticket_status": "ticket_status",
-    }.get(state.get("intent", "knowledge"), "other")
+        "response": {
+            "type": "multi_agent_response",
+            "answer": answer,
+            "sources": sources,
+            "retrieved_count": len(sources),
+            "agent_answers": usable,
+        }
+    }
 
 
 def build_smartdesk_graph():
     graph = StateGraph(SmartDeskState)
-    graph.add_node(
-        "knowledge", knowledgeBase_agent
-    )  # RAG over HR, ITSupport, Policy, Onboarding docs
+    graph.add_node("orchestrator", orchestrator_node)
+    graph.add_node("hr_policy_agent", hr_policy_agent)
+    graph.add_node("it_support_agent", it_support_agent)
+    graph.add_node("jira_agent", jira_agent)
+    graph.add_node("ticket_creation_agent", ticket_creation_agent)
+    graph.add_node("general_conversation_agent", general_conversation_agent)
+    graph.add_node("synthesizer", synthesizer_node)
     graph.add_node("explicit_ticket", explicit_ticket_agent)
     graph.add_node("confirmation", _confirmation_agent)
     graph.add_node("ticket_status", ticket_status_agent)
     graph.add_node("other", clarification_node)
-    graph.add_conditional_edges(
-        START,
-        route_by_intent,
-        {
-            "knowledge": "knowledge",
-            "explicit_ticket": "explicit_ticket",
-            "confirmation": "confirmation",
-            "ticket_status": "ticket_status",
-            "other": "other",
-        },
-    )
-    for node in ("knowledge", "explicit_ticket", "confirmation", "ticket_status", "other"):
+    graph.add_conditional_edges(START, route_by_intent, {
+        "orchestrator": "orchestrator", "confirmation": "confirmation",
+        "ticket_status": "ticket_status", "other": "other",
+    })
+    for worker in ("hr_policy_agent", "it_support_agent", "jira_agent", "ticket_creation_agent", "general_conversation_agent"):
+        graph.add_edge(worker, "synthesizer")
+    graph.add_edge("synthesizer", END)
+    for node in ("explicit_ticket", "confirmation", "ticket_status", "other"):
         graph.add_edge(node, END)
-    return graph.compile()
+    # In-process LangGraph checkpointing. Redis conversation/HITL memory remains
+    # authoritative for cross-process conversation persistence.
+    return graph.compile(checkpointer=MemorySaver())
 
 
 smartdesk_graph = build_smartdesk_graph()
@@ -910,48 +1140,46 @@ def _run_smartdesk_graph_impl(
                     "_debug": {"intent": "blocked", "sources": [], "context": ""},
                 }
             return blocked
-        # LLM-first conversational classification. Greetings are answered by
-        # the LLM directly and never enter RAG or Jira workflows.
-        try:
-            decision = cast(
-                QueryIntentDecision,
-                retry_call(
-                    lambda: query_intent_chain.invoke(
-                        {
-                            "message": message,
-                            "conversation": _conversation_transcript(
-                                session_memory.get("messages", [])
-                            ),
-                        }
-                    ),
-                    name="Intent classification",
-                    attempts=2,
-                ),
-            )
-            inferred_intent = decision.intent
-        except Exception:
-            logger.exception("SmartDesk intent classification failed; using selected UI intent")
-            inferred_intent = intent
-
-        if inferred_intent == "greeting":
+        # Deterministic exclusions for common non-support requests. These run
+        # before the LLM so jokes and personal questions cannot enter free-form chat.
+        obvious_out_of_scope = bool(re.search(
+            r"\b(?:tell|give|share|make)\s+(?:me\s+)?(?:a\s+)?joke\b|"
+            r"\b(?:joke|funny story|write (?:me )?(?:a )?(?:poem|story)|"
+            r"sports score|weather forecast|movie review|general trivia)\b|"
+            r"\b(?:what is|what's|tell me)\s+(?:my|your|his|her)\s+age\b|"
+            r"\bhow old am i\b",
+            message,
+            re.IGNORECASE,
+        ))
+        if obvious_out_of_scope:
+            inferred_intent = "other"
+        else:
             try:
-                greeting = GENERAL_CHAT_PROMPT | llm
-                answer = retry_call(
-                    lambda: greeting.invoke({"message": message}).content,
-                    name="Greeting response generation",
-                    attempts=2,
+                decision = cast(
+                    QueryIntentDecision,
+                    retry_call(
+                        lambda: query_intent_chain.invoke(
+                            {
+                                "message": message,
+                                "conversation": _conversation_transcript(
+                                    session_memory.get("messages", [])
+                                ),
+                            }
+                        ),
+                        name="Intent classification",
+                        attempts=2,
+                    ),
                 )
+                inferred_intent = decision.intent
             except Exception:
-                logger.exception("SmartDesk general-chat response failed")
-                answer = "Hello! I'm SmartDesk. How can I help with an HR, IT, payroll, onboarding, policy, or Jira support question today?"
-            response = {"type": "general_chat", "answer": str(answer).strip()}
-            _remember_assistant_response(conversation_id, response)
-            if return_debug:
-                return {
-                    **response,
-                    "_debug": {"intent": "greeting", "sources": [], "context": ""},
-                }
-            return response
+                logger.exception("SmartDesk intent classification failed; failing closed")
+                # Only exact greetings remain conversational if classification fails.
+                inferred_intent = "greeting" if re.fullmatch(
+                    r"\s*(?:hi|hello|hey|good morning|good afternoon|good evening|thanks|thank you|thank you so much|bye|goodbye|how are you)[!.?,\s]*",
+                    message,
+                    re.IGNORECASE,
+                ) else "other"
+
 
         # Natural-language intent is authoritative. Merely selecting a UI mode
         # must not create a ticket unless the message explicitly asks to raise/log it.
@@ -961,8 +1189,8 @@ def _run_smartdesk_graph_impl(
         else:
             effective_intent = (
                 inferred_intent
-                if inferred_intent in ("knowledge", "create_ticket", "ticket_status", "other")
-                else "knowledge"
+                if inferred_intent in ("knowledge", "create_ticket", "ticket_status", "other", "greeting")
+                else "other"
             )
 
     state: SmartDeskState = {
@@ -983,6 +1211,7 @@ def _run_smartdesk_graph_impl(
     # to metadata/tags. The root and child payloads are hidden by default.
     graph_config = {
         "run_name": "SmartDesk LangGraph Workflow",
+        "configurable": {"thread_id": session_store.checkpoint_thread_id(conversation_id)},
         "tags": ["smartdesk", "langgraph", f"intent:{effective_intent}"],
         "metadata": {
             "application": "SmartDeskAI",
@@ -991,7 +1220,11 @@ def _run_smartdesk_graph_impl(
             "jira_connected": bool(jira_session),
         },
     }
-    result = smartdesk_graph.invoke(state, config=graph_config)
+    # Root request is traced by the decorated wrapper. Disable child LangChain
+    # traces so raw prompts, Jira records and retrieved document content are not exported.
+    trace_context = tracing_context(enabled=False) if tracing_context else nullcontext()
+    with retrieval_budget(3), trace_context:
+        result = smartdesk_graph.invoke(state, config=graph_config)
     response = result.get("response", {"type": "error", "message": "No response was produced."})
     _remember_assistant_response(conversation_id, response)
     if return_debug:

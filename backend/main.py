@@ -1,11 +1,5 @@
 """FastAPI entry point for the employee support agent."""
-
 import warnings
-warnings.filterwarnings(
-    "ignore",
-    message="Pydantic serializer warnings",
-    category=UserWarning,
-)
 from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import uuid4
@@ -15,12 +9,17 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
 from backend import employee_auth, jira_auth
-from backend.config import get_logger,logger
+from backend.config import get_logger
 from backend.data import collection_count, load_all_files
 from backend.graph import run_smartdesk_graph
 from backend.session_store import session_store
 from backend.tracing import tracing_status
 
+warnings.filterwarnings(
+    "ignore",
+    message="Pydantic serializer warnings",
+    category=UserWarning,
+)
 logger = get_logger("main")
 
 @asynccontextmanager
@@ -50,8 +49,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="SmartDesk AI Agent",
-    version="1.3.0",
-    description="Hybrid RAG with human-confirmed Jira issue creation.",
+    version="2.0.0",
+    description="Parallel LangGraph multi-agent employee support with grounded RAG and human-confirmed Jira issue creation.",
     lifespan=lifespan,
 )
 
@@ -63,13 +62,14 @@ class EmployeeLoginRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
-    message: str = Field(min_length=1)
+    message: str = Field(min_length=1, max_length=10000)
     intent: Literal["knowledge", "create_ticket", "ticket_status", "other"] = "knowledge"
     employee_email: EmailStr | None = None
     # None = normal query/preview; True = explicit confirm; False = explicit cancel.
     confirm_ticket: bool | None = None
-    ticket_description_override: str | None = None
+    ticket_description_override: str | None = Field(default=None, max_length=12000)
     ticket_fields: dict | None = None
+
 
 @app.get("/health")
 def health():
@@ -87,7 +87,7 @@ def health():
     dependencies_ok = redis_ok and chroma_ok
     return {
         "status": "ok" if dependencies_ok else "degraded",
-        "orchestration": "KnowledgeRAG+JiraHITL",
+        "orchestration": "LangGraphMultiAgent+ParallelSend+JiraHITL",
         "retrieval_strategy": "hybrid_bm25_dense_rrf",
         "knowledge_collection_count": count,
         "dependencies": {
@@ -104,11 +104,15 @@ def graph_definition():
         "format": "mermaid",
         "diagram": (
             "flowchart TD\n"
-            " A[User Query] --> B[Chroma Dense + BM25 Retrieval] --> C{Evidence sufficient?}\n"
-            " C -->|Yes| D[LLM Grounded Answer] --> E[Return Answer]\n"
-            " C -->|No| F[LLM Ticket Draft] --> G[Collect Employee Email] --> H[Show Preview]\n"
-            " H --> I{User Confirmation?}\n"
-            " I -->|No| J[Cancel]\n I -->|Yes| K[Jira REST API] --> L[Return Issue Key + URL]"
+            " A[Employee Query] --> B[Guardrails + Context] --> C[SmartDesk Orchestrator]\n"
+            " C -->|Send parallel tasks| D[HR / Policy Agent]\n"
+            " C -->|Send parallel tasks| E[IT Support Agent]\n"
+            " C -->|Send parallel tasks| F[Jira Agent]\n"
+            " C -->|Explicit ticket request only| G[Ticket Creation Agent: Preview]\n"
+            " C -->|General chat| H[General Conversation Agent]\n"
+            " D --> I[Response Synthesizer]\n E --> I\n F --> I\n G --> I\n H --> I\n"
+            " I --> J[SmartDesk Response]\n G --> K{Employee Confirmation?}\n"
+            " K -->|Cancel| L[No Jira Issue Created]\n K -->|Confirm| M[Duplicate Check + Authorized Jira Create]"
         ),
     }
 
@@ -141,10 +145,11 @@ def employee_me(request: Request):
 
 @app.post("/api/auth/logout")
 def employee_logout(request: Request, response: Response):
+    employee = employee_auth.require_employee(request)
     employee_auth.clear_session(request, response)
     # Disconnect the Jira session too, so another employee using this browser
     # cannot inherit the previous employee's Jira connection.
-    jira_auth.disconnect(request)
+    jira_auth.disconnect(request, str(employee.get("username", "")))
     response.delete_cookie(
         jira_auth.COOKIE_NAME,
         httponly=True,
@@ -157,8 +162,8 @@ def employee_logout(request: Request, response: Response):
 
 @app.get("/api/jira/login")
 def jira_login(request: Request):
-    employee_auth.require_employee(request)
-    return jira_auth.start_login(request)
+    employee = employee_auth.require_employee(request)
+    return jira_auth.start_login(request, str(employee.get("username", "")))
 
 
 @app.get("/api/jira/callback")
@@ -169,7 +174,7 @@ def jira_callback(
     error: str | None = None,
     error_description: str | None = None,
 ):
-    employee_auth.require_employee(request)
+    employee = employee_auth.require_employee(request)
     if error:
         logger.warning("Jira OAuth authorization was not completed: %s", error)
         raise HTTPException(
@@ -178,7 +183,7 @@ def jira_callback(
         )
     if not code or not state:
         raise HTTPException(status_code=400, detail="Atlassian callback is missing code or state.")
-    sid, site = jira_auth.finish_login(code, state, request)
+    sid, site = jira_auth.finish_login(code, state, request, str(employee.get("username", "")))
     response = RedirectResponse(f"{jira_auth.FRONTEND_URL}?jira=connected")
     response.set_cookie(
         jira_auth.COOKIE_NAME,
@@ -194,8 +199,8 @@ def jira_callback(
 
 @app.get("/api/jira/status")
 def jira_status(request: Request):
-    employee_auth.require_employee(request)
-    session = jira_auth.get_session(request)
+    employee = employee_auth.require_employee(request)
+    session = jira_auth.get_session(request, str(employee.get("username", "")))
     return {
         "connected": bool(session),
         "site_name": session.get("site_name") if session else None,
@@ -205,8 +210,8 @@ def jira_status(request: Request):
 
 @app.post("/api/jira/logout")
 def jira_logout(request: Request, response: Response):
-    employee_auth.require_employee(request)
-    jira_auth.disconnect(request)
+    employee = employee_auth.require_employee(request)
+    jira_auth.disconnect(request, str(employee.get("username", "")))
     response.delete_cookie(
         jira_auth.COOKIE_NAME,
         httponly=True,
@@ -224,9 +229,6 @@ def chat(request: ChatRequest, http_request: Request):
     # Namespace conversation memory by authenticated username so one employee
     # cannot read or continue another employee's Redis conversation.
     conversation_id = f"employee:{employee['username']}:{client_conversation_id}"
-    logger.info(
-                "Chat is initialized",
-            )
     try:
         result = run_smartdesk_graph(
             conversation_id=conversation_id,
@@ -244,7 +246,7 @@ def chat(request: ChatRequest, http_request: Request):
                 "employee_id": str(employee.get("employee_id") or ""),
                 "employee_email": str(employee["email"]),
             },
-            jira_session=jira_auth.get_session(http_request),
+            jira_session=jira_auth.get_session(http_request, str(employee.get("username", ""))),
         )
         result["conversation_id"] = client_conversation_id
         return result

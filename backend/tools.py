@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
+
 from langchain_core.tools import tool
 
 from backend.config import get_logger
-from backend.jira_service import get_employee_tickets, get_ticket_details
+from backend.jira_service import get_employee_tickets, get_ticket_details, search_tickets_by_query
 from backend.rag import ask_knowledge_base
 
 logger = get_logger("backend.tools")
@@ -18,20 +20,7 @@ def search_employee_knowledge(question: str) -> str:
     return result.get("answer", "")
 
 
-@tool
-def lookup_employee_tickets(employee_email: str) -> str:
-    """Retrieve Jira support tickets associated with an employee email."""
-    tickets = get_employee_tickets(employee_email)
-    if not tickets:
-        return "No Jira tickets were found for this employee email."
-    return "\n".join(
-        f"{ticket.get('ticket_id')}: {ticket.get('summary')} | "
-        f"Status: {ticket.get('status')} | Created: {ticket.get('created')}"
-        for ticket in tickets
-    )
-
-
-def build_jira_ticket_status_tool(session: dict):
+def build_jira_ticket_status_tool(session: dict, employee_email: str | None = None):
     """Build a Jira status/details tool bound to the authenticated user session.
 
     The OAuth session is deliberately captured server-side rather than exposed
@@ -41,9 +30,47 @@ def build_jira_ticket_status_tool(session: dict):
     @tool("get_jira_ticket_status")
     def get_jira_ticket_status(issue_key: str) -> dict:
         """Get the latest Jira ticket status, assignee, priority, dates, description and comments by issue key (for example SD-123)."""
-        return get_ticket_details(session, issue_key)
+        ticket = get_ticket_details(session, issue_key)
+        owner = str(ticket.get("employee_email") or "").strip().lower()
+        if not employee_email or owner != employee_email.strip().lower():
+            raise PermissionError("This Jira ticket is not associated with the authenticated employee.")
+        return ticket
 
     return get_jira_ticket_status
 
 
-__all__ = ["search_employee_knowledge", "lookup_employee_tickets", "build_jira_ticket_status_tool"]
+def build_knowledge_agent_tool(domain: str):
+    """Create a domain-scoped RAG tool for an HR/Policy or IT specialist."""
+    safe_domain = str(domain or "employee support")[:120]
+
+    @tool(f"search_{'it' if 'IT' in safe_domain.upper() else 'hr_policy'}_knowledge")
+    def search_domain_knowledge(question: str) -> str:
+        """Search SmartDesk's approved ChromaDB knowledge base for this specialist domain."""
+        result = ask_knowledge_base(
+            f"Domain: {safe_domain}. Employee question: {question}"
+        )
+
+        result["sources"] = result.get("sources", [])[:3]
+        result["retrieved_count"] = len(result["sources"])
+
+        return json.dumps(result, ensure_ascii=False, default=str)
+
+    return search_domain_knowledge
+
+
+def build_jira_agent_tools(session: dict, employee_email: str | None = None):
+    """Build Jira lookup tools bound to the authenticated employee's OAuth session."""
+
+    @tool("search_authenticated_jira_tickets")
+    def search_jira(query: str) -> str:
+        """Search Jira issues visible to the currently authenticated employee's Jira connection."""
+        return str(search_tickets_by_query(session, query, max_results=50, employee_email=employee_email))
+
+    tools = [search_jira, build_jira_ticket_status_tool(session, employee_email)]
+    if employee_email:
+        @tool("list_authenticated_employee_tickets")
+        def list_my_tickets() -> str:
+            """List Jira tickets associated with the currently authenticated employee."""
+            return str(get_employee_tickets(session, employee_email, max_results=1000))
+        tools.append(list_my_tickets)
+    return tools

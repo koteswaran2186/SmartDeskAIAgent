@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -97,6 +98,14 @@ class RedisSessionStore:
 
     def ping(self) -> bool:
         return bool(self.client.ping())
+
+    @staticmethod
+    def checkpoint_thread_id(conversation_id: str) -> str:
+        """Return a stable, non-identifying LangGraph thread ID for this conversation."""
+        value = (conversation_id or "").strip()
+        if not value:
+            raise ValueError("A conversation ID is required for LangGraph checkpointing.")
+        return "smartdesk:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     def get(self, conversation_id: str) -> dict[str, Any] | None:
         key = self.prefix + conversation_id

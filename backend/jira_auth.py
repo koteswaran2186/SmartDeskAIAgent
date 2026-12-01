@@ -33,7 +33,7 @@ SCOPES = os.getenv(
 COOKIE_NAME = "smartdesk_jira_session"
 OAUTH_STATE_TTL = int(os.getenv("JIRA_OAUTH_STATE_TTL_SECONDS", "600"))
 COOKIE_TTL = int(os.getenv("JIRA_AUTH_SESSION_TTL_SECONDS", str(30 * 24 * 60 * 60)))
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes", "on"}
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true" if os.getenv("APP_ENV", "development").lower() == "production" else "false").strip().lower() in {"1", "true", "yes", "on"}
 logger = logging.getLogger(__name__)
 
 
@@ -85,7 +85,7 @@ def _redis_unavailable(exc: Exception) -> HTTPException:
     )
 
 
-def start_login(request: Request) -> RedirectResponse:
+def start_login(request: Request, employee_identity: str) -> RedirectResponse:
     if not configured():
         raise HTTPException(
             503,
@@ -93,12 +93,24 @@ def start_login(request: Request) -> RedirectResponse:
         )
     # Fail before redirecting if encryption or Redis is not configured/available.
     _fernet()
+    employee_identity = (employee_identity or "").strip().lower()
+    if not employee_identity:
+        raise HTTPException(401, "Authenticated employee identity is required to connect Jira.")
     sid = request.cookies.get(COOKIE_NAME) or secrets.token_urlsafe(32)
+    # Never reuse a browser Jira session owned by a different employee.
+    existing = _load_session(sid) if request.cookies.get(COOKIE_NAME) else None
+    if existing and existing.get("employee_identity") != employee_identity:
+        # Revoke the old browser-bound session before issuing a new employee SID.
+        try:
+            session_store.delete_jira_session(sid)
+        except Exception as exc:
+            raise _redis_unavailable(exc) from exc
+        sid = secrets.token_urlsafe(32)
     state = secrets.token_urlsafe(32)
     try:
         session_store.ping()
         session_store.set_jira_oauth_state(
-            state, {"sid": sid, "created_at": time.time()}, OAUTH_STATE_TTL
+            state, {"sid": sid, "employee_identity": employee_identity, "created_at": time.time()}, OAUTH_STATE_TTL
         )
     except Exception as exc:
         raise _redis_unavailable(exc) from exc
@@ -127,7 +139,7 @@ def start_login(request: Request) -> RedirectResponse:
     return response
 
 
-def finish_login(code: str, state: str, request: Request) -> tuple[str, dict]:
+def finish_login(code: str, state: str, request: Request, employee_identity: str) -> tuple[str, dict]:
     if not code or not state:
         raise HTTPException(400, "Atlassian did not return an authorization code and state.")
     try:
@@ -138,7 +150,12 @@ def finish_login(code: str, state: str, request: Request) -> tuple[str, dict]:
         raise HTTPException(
             400, "Invalid, expired or already-used Jira OAuth state. Please connect again."
         )
-    # Bind the one-time state to the browser that initiated authorization.
+    employee_identity = (employee_identity or "").strip().lower()
+    if not employee_identity or not secrets.compare_digest(
+        employee_identity, str(item.get("employee_identity", "" )).lower()
+    ):
+        raise HTTPException(403, "Jira OAuth state belongs to a different employee account.")
+    # Bind the one-time state to both the browser and authenticated employee.
     browser_sid = request.cookies.get(COOKIE_NAME)
     if not browser_sid or not secrets.compare_digest(browser_sid, str(item.get("sid", ""))):
         raise HTTPException(400, "Jira OAuth session validation failed. Please connect Jira again.")
@@ -216,6 +233,7 @@ def finish_login(code: str, state: str, request: Request) -> tuple[str, dict]:
         "site_url": site.get("url", ""),
         "site_name": site.get("name", "Jira"),
         "created_at": time.time(),
+        "employee_identity": employee_identity,
     }
     sid = item["sid"]
     try:
@@ -314,23 +332,39 @@ def _refresh_session(sid: str, session: dict) -> dict | None:
             logger.warning("Jira refresh lock already expired or released")
 
 
-def get_session(request: Request) -> dict | None:
+def get_session(request: Request, employee_identity: str) -> dict | None:
     sid = request.cookies.get(COOKIE_NAME)
     if not sid:
         return None
     session = _load_session(sid)
     if not session:
         return None
+    employee_identity = (employee_identity or "").strip().lower()
+    if not employee_identity or not secrets.compare_digest(
+        employee_identity, str(session.get("employee_identity", "")).lower()
+    ):
+        logger.warning("Blocked Jira session access with mismatched employee identity")
+        return None
     if float(session.get("expires_at", 0)) < time.time() + 60:
         return _refresh_session(sid, session)
     return session
 
 
-def disconnect(request: Request) -> str | None:
+def disconnect(request: Request, employee_identity: str) -> str | None:
     sid = request.cookies.get(COOKIE_NAME)
     if sid:
         try:
+            identity = (employee_identity or "").strip().lower()
+            if not identity:
+                raise HTTPException(401, "Authenticated employee identity is required.")
+            stored = _load_session(sid)
+            if stored:
+                owner = str(stored.get("employee_identity", "")).lower()
+                if not secrets.compare_digest(owner, identity):
+                    raise HTTPException(403, "Cannot disconnect another employee's Jira session.")
             session_store.delete_jira_session(sid)
+        except HTTPException:
+            raise
         except Exception as exc:
             raise _redis_unavailable(exc) from exc
     return sid
