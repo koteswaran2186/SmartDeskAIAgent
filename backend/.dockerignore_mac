@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+.mypy_cache/
+.ruff_cache/
+.qodo/
+.git/
+frontend/
+data/
+.env
+.DS_Store

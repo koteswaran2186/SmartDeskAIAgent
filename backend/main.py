@@ -14,6 +14,7 @@ from backend.data import collection_count, load_all_files
 from backend.graph import run_smartdesk_graph
 from backend.session_store import session_store
 from backend.tracing import tracing_status
+from fastapi.middleware.cors import CORSMiddleware
 
 warnings.filterwarnings(
     "ignore",
