@@ -16,6 +16,11 @@ from backend.config import get_logger
 
 logger = get_logger("jira_service")
 
+
+class JiraTicketNotFoundError(LookupError):
+    """Raised when a Jira issue is missing or not visible to the connected user."""
+
+
 # Load the project-root .env regardless of the process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -258,6 +263,7 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
 )
 def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     """Fetch one Jira issue by its key and return its current status and metadata."""
+    logger.info("Inside of get_ticket_status")
     if not session:
         raise PermissionError(
             "Jira is not connected. Select Connect Jira and authorize your account first."
@@ -275,7 +281,7 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     )
     if response.status_code == 404:
         raise ValueError(
-            f"Jira ticket {issue_key} was not found or is not visible to the connected account."
+            f"No ticket found"
         )
     if not response.ok:
         raise RuntimeError(
@@ -286,7 +292,7 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
 
 def _extract_adf_text(value: Any) -> str:
     """Convert Jira Atlassian Document Format into readable text."""
-    logger.info("Inside of _extract_adf_text")
+    #logger.info("Inside of _extract_adf_text")
     if isinstance(value, str):
         return value
 
@@ -314,6 +320,7 @@ def _extract_adf_text(value: Any) -> str:
     run_type="tool",
     tags=["smartdesk", "jira", "ticket-details"],
 )
+
 def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
     """Retrieve complete Jira ticket details and support-team comments."""
 
@@ -345,7 +352,7 @@ def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
     )
 
     if response.status_code == 404:
-        raise ValueError(f"Ticket {issue_key} was not found or is not accessible.")
+        raise ValueError(f"No Ticket found")
 
     if not response.ok:
         raise RuntimeError(f"Jira ticket retrieval failed: {response.text[:500]}")

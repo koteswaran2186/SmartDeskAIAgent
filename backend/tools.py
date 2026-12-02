@@ -5,7 +5,12 @@ import json
 from langchain_core.tools import tool
 
 from backend.config import get_logger
-from backend.jira_service import get_employee_tickets, get_ticket_details, search_tickets_by_query
+from backend.jira_service import (
+    JiraTicketNotFoundError,
+    get_employee_tickets,
+    get_ticket_details,
+    search_tickets_by_query,
+)
 from backend.rag import ask_knowledge_base
 
 logger = get_logger("backend.tools")
@@ -32,10 +37,16 @@ def build_jira_ticket_status_tool(session: dict, employee_email: str | None = No
     def get_jira_ticket_status(issue_key: str) -> dict:
         """Get the latest Jira ticket status, assignee, priority, dates, description and comments by issue key (for example SD-123)."""
         logger.info("Inside of get_jira_ticket_status")
-        ticket = get_ticket_details(session, issue_key)
+        try:
+            ticket = get_ticket_details(session, issue_key)
+        except JiraTicketNotFoundError:
+            # Do not reveal whether the issue is missing or hidden by Jira permissions.
+            return "No ticket found"
+
         owner = str(ticket.get("employee_email") or "").strip().lower()
-        if not employee_email or owner != employee_email.strip().lower():
-            raise PermissionError("This Jira ticket is not associated with the authenticated employee.")
+        if not employee_email or not owner or owner != employee_email.strip().lower():
+            # Enforce employee ownership while returning the same neutral response.
+            return "No ticket found"
         return ticket
 
     return get_jira_ticket_status
