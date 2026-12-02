@@ -63,7 +63,6 @@ def get_logger(name: str) -> logging.Logger:
     return logger
 
 logger = get_logger("config")
-
 # ── Validate API key ────────────────────────────────────────
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 if not OPENAI_API_KEY:

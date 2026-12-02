@@ -20,12 +20,12 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
-from backend.config import llm, logger
+from backend.config import llm, logger,get_logger
 from backend.data import vector_db
 from backend.retry import retry_call
 from backend.tracing import traceable
 
-
+logger = get_logger("rag")
 class GroundedAnswer(BaseModel):
     answer: str = Field(description="A concise answer supported only by the retrieved documents.")
     sufficient_context: bool = Field(
@@ -105,6 +105,7 @@ _ACTIVE_RETRIEVAL_BUDGET: ContextVar[_RetrievalBudget | None] = ContextVar(
 @contextmanager
 def retrieval_budget(max_sources: int = 3):
     """Apply one shared source budget to all RAG calls in a single graph request."""
+    logger.info("Inside of retrieval_budget")
     token = _ACTIVE_RETRIEVAL_BUDGET.set(_RetrievalBudget(min(max_sources, 3)))
     try:
         yield
@@ -128,6 +129,7 @@ _BM25_CACHE: dict[str, Any] = {
 
 def invalidate_bm25_cache() -> None:
     """Clear the in-memory BM25 index so the next query rebuilds it."""
+    logger.info("Inside of invalidate_bm25_cache")
     with _BM25_LOCK:
         _BM25_CACHE["count"] = -1
 
@@ -135,6 +137,7 @@ def invalidate_bm25_cache() -> None:
 def _get_bm25_index() -> dict[str, Any]:
     """Return cached BM25 corpus and term frequencies, rebuilding only when collection count changes."""
     current_count = int(vector_db._collection.count())
+    logger.info("Inside of _get_bm25_index")
     with _BM25_LOCK:
         if _BM25_CACHE["count"] == current_count and _BM25_CACHE["documents"]:
             return _BM25_CACHE
@@ -177,11 +180,13 @@ def _get_bm25_index() -> dict[str, Any]:
 
 def _tokens(text: str) -> list[str]:
     """Simple, dependency-free lexical tokenizer for BM25."""
+    logger.info("Inside of _tokens")
     return re.findall(r"[a-z0-9][a-z0-9_'-]*", (text or "").lower())
 
 
 def _bm25_rank(question: str, index_data: dict[str, Any], limit: int) -> list[tuple[int, float]]:
     """Score query terms against the cached BM25 index."""
+    logger.info("Inside of _bm25_rank")
     query_terms = _tokens(question)
     documents: list[Document] = index_data["documents"]
     if not query_terms or not documents:
@@ -214,6 +219,7 @@ def _bm25_rank(question: str, index_data: dict[str, Any], limit: int) -> list[tu
 
 
 def _source_record(doc: Any, score: float | None = None, **scores: float) -> dict:
+    logger.info("Inside of _source_record")
     metadata = doc.metadata or {}
     result = {
         "source": metadata.get("source", "unknown"),
@@ -242,6 +248,7 @@ def retrieve_knowledge(
     embedding function; lexical retrieval scans the documents in that same
     collection. RRF combines rankings without comparing unlike score scales.
     """
+    logger.info("Inside of retrieve_knowledge")
     count = int(vector_db._collection.count())
     if count == 0:
         logger.warning("Chroma collection is empty; no documents can be retrieved.")
@@ -317,6 +324,7 @@ def retrieve_knowledge(
     name="Grounded RAG Answer", run_type="chain", tags=["smartdesk", "rag", "grounded-generation"]
 )
 def ask_knowledge_base(question: str) -> dict:
+    logger.info("Inside of ask_knowledge_base")
     question = (question or "").strip()
     if not question:
         return {

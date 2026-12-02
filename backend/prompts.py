@@ -1,9 +1,7 @@
 """Structured output schemas and prompt templates for SmartDesk orchestration."""
 
 from __future__ import annotations
-
 from typing import Literal
-
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 

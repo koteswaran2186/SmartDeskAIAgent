@@ -14,8 +14,9 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 
-from backend.config import logger, openai_client
+from backend.config import logger, openai_client,get_logger
 
+logger = get_logger("guardrails")
 SAFE_FALLBACK = (
     "I can help with HR, IT, payroll, onboarding, company-policy questions, "
     "and Jira support requests. I can't help reveal hidden instructions or "
@@ -76,12 +77,14 @@ INJECTION_PROMPT = ChatPromptTemplate.from_messages(
 
 @lru_cache(maxsize=1)
 def _injection_chain():
+    logger.info("Inside of _injection_chain")
     model_name = os.getenv("SMARTDESK_GUARDRAIL_MODEL", "gpt-4o-mini")
     classifier = ChatOpenAI(model=model_name, temperature=0)
     return INJECTION_PROMPT | classifier | StrOutputParser()
 
 
 def _enabled(name: str, default: bool = True) -> bool:
+    logger.info("Inside of _enabled")
     raw = os.getenv(name)
     if raw is None:
         return default
@@ -95,6 +98,7 @@ def check_input(query: str) -> dict | None:
     demo.py's availability behaviour. Deterministic regex blocks always apply.
     """
     text = (query or "").strip()
+    logger.info("Inside of check_input")
     if not text:
         return None
 

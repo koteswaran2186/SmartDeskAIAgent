@@ -17,6 +17,10 @@ from langgraph.types import Command, Send
 
 from backend.config import LANGSMITH_PROJECT, llm, logger
 from backend.guardrails import check_input
+from backend.long_term_memory import (
+    format_memory_context, remember_employee_message, retrieve_employee_memories,
+    remember_employee_turn, retrieve_employee_conversation_history,
+)
 from backend.jira_service import (
     create_ticket,
     get_employee_tickets,
@@ -55,10 +59,11 @@ from backend.tools import (
     build_knowledge_agent_tool,
 )
 from backend.tracing import traceable, tracing_context
+from backend.config import get_logger
 
 Intent = Literal["knowledge", "create_ticket", "ticket_status", "other", "greeting"]
 
-
+logger = get_logger("graph")
 # The prompt template converts the input dictionary into LangChain messages
 # before the structured-output model is invoked. Calling llm.with_structured_output
 # directly with a dict causes: Invalid input type <class 'dict'>.
@@ -80,6 +85,7 @@ def _explain_ticket_data(question: str, data: Any) -> str:
                 attempts=3,
             ),
         )
+        logger.info("Inside of explain_ticket_data")
         return result.answer.strip()
     except Exception:
         logger.exception("LLM Jira ticket explanation failed; returning factual fallback.")
@@ -99,11 +105,18 @@ def _explain_ticket_data(question: str, data: Any) -> str:
 # Ticket HITL state remains separate; conversation memory is stored in Redis.
 _SESSION_MAX_MESSAGES = int(os.getenv("SMARTDESK_SESSION_MAX_MESSAGES", "12"))
 _EMAIL_PATTERN = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
+_HISTORY_LOOKUP_PATTERN = re.compile(
+    r"\b(?:what\s+(?:did|have)\s+i\s+asked?|previous\s+questions?|"
+    r"earlier\s+(?:chat|conversation|session)|last\s+conversation|"
+    r"show\s+(?:me\s+)?(?:my\s+)?(?:recent\s+)?questions?|"
+    r"my\s+question\s+history)\b", re.IGNORECASE,
+)
 
 
 def _get_session_memory(conversation_id: str) -> dict[str, Any]:
     """Load conversation memory from Redis."""
     memory = session_store.get(conversation_id) or {}
+    logger.info("Inside of get_session_memory")
     return {
         "employee_email": memory.get("employee_email"),
         "messages": memory.get("messages", []),
@@ -124,12 +137,13 @@ def _remember_turn(
     supplied_email = employee_email or (ticket_fields or {}).get("employee_email")
     email_match = _EMAIL_PATTERN.search(content or "") if role == "user" else None
     remembered_email = supplied_email or (email_match.group(0) if email_match else None)
-
+    logger.info("Inside of _remember_turn")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
         memory.setdefault("messages", [])
         memory.setdefault("employee_email", None)
         memory.setdefault("last_ticket_key", None)
         memory.setdefault("active_issue_context", "")
+        logger.info("Inside of update memory")
         if remembered_email:
             memory["employee_email"] = str(remembered_email).strip().lower()
         if content and not (
@@ -162,22 +176,33 @@ def _remember_turn(
     }
 
 
-def _remember_assistant_response(conversation_id: str, response: dict[str, Any]) -> None:
-    """Persist a concise assistant turn so later messages can resolve references."""
+def _remember_assistant_response(
+    conversation_id: str, response: dict[str, Any], employee_id: str | None = None
+) -> None:
+    """Persist a concise assistant turn in both current-chat and employee history."""
     if not isinstance(response, dict):
         return
+    logger.info("Inside of _remember_assistant_response")
     content = response.get("answer") or response.get("message")
+    logger.info("Inside of explain_ticket_data")
     if response.get("type") == "ticket_created":
         ticket = response.get("ticket") or {}
         content = f"Created Jira ticket {ticket.get('key', '')}: {ticket.get('summary', '')}"
     if content:
-        _remember_turn(conversation_id, "assistant", str(content)[:3000])
+        content = str(content)[:3000]
+        _remember_turn(conversation_id, "assistant", content)
+        if employee_id:
+            try:
+                remember_employee_turn(employee_id, "assistant", content, conversation_id)
+            except Exception:
+                logger.exception("Could not persist employee assistant history")
 
 
 def _conversation_transcript(history: list[dict[str, Any]], max_chars: int = 9000) -> str:
     lines = []
+    logger.info("Inside of _conversation_transcript")
     for item in history:
-        role = "Employee" if item.get("role") == "user" else "SmartDesk"
+        role = {"user": "Employee", "assistant": "SmartDesk", "memory": "Long-term memory"}.get(item.get("role"), "Context")
         content = str(item.get("content", "")).strip()
         if content:
             lines.append(f"{role}: {content}")
@@ -190,6 +215,7 @@ def _conversation_user_context(history: list[dict[str, Any]], latest_message: st
         for x in history
         if x.get("role") == "user" and x.get("content")
     ]
+    logger.info("Inside of _conversation_user_context")
     if latest_message and (not turns or turns[-1] != latest_message):
         turns.append(latest_message)
     return "\n".join(f"- {x}" for x in turns[-12:])[-6000:]
@@ -198,7 +224,7 @@ def _conversation_user_context(history: list[dict[str, Any]], latest_message: st
 def _remember_ticket_key(conversation_id: str, ticket_key: str | None) -> None:
     if not ticket_key:
         return
-
+    logger.info("Inside of _remember_ticket_key")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
         memory["last_ticket_key"] = ticket_key
         return memory
@@ -227,6 +253,7 @@ class SmartDeskState(TypedDict, total=False):
 
 
 def _preview_payload(conversation_id: str, pending: dict) -> dict:
+    logger.info("Inside of _preview_payload")
     return {
         "type": "ticket_confirmation",
         "conversation_id": conversation_id,
@@ -254,6 +281,7 @@ def _prepare_ticket(
     employee_id: str | None = None,
 ) -> dict:
     drafting_context = issue_context.strip() or message
+    logger.info("Inside of _prepare_ticket")
     draft = cast(
         TicketDraft,
         retry_call(
@@ -283,13 +311,12 @@ def _prepare_ticket(
     _set_pending_ticket(conversation_id, pending)
     return _preview_payload(conversation_id, pending)
 
-
 duplicate_check_chain = DUPLICATE_CHECK_PROMPT | llm.with_structured_output(DuplicateTicketDecision, method="function_calling")
-
 
 def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
     """Use Jira's employee-email search plus exact/LLM similarity checks before creation."""
     candidates = get_employee_tickets(session, pending["employee_email"], max_results=50)
+    logger.info("Inside of duplicate_ticket_check")
     if not candidates:
         return None
 
@@ -350,6 +377,7 @@ def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
 
 
 def _confirmation_agent(state: SmartDeskState) -> dict:
+    logger.info("Inside of _confirmation_agent")
     conversation_id = state["conversation_id"]
     completed_response = _get_completed_ticket(conversation_id)
     if completed_response:
@@ -428,6 +456,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
     already_creating = False
 
     def mark_creating(memory: dict[str, Any]) -> dict[str, Any]:
+        logger.info("Inside of mark_creating")
         nonlocal already_creating
         current = memory.get("pending_ticket")
         if not isinstance(current, dict) or current.get("creating"):
@@ -549,6 +578,7 @@ def knowledgeBase_agent(state: SmartDeskState) -> dict:
     """Answer from RAG, resolving follow-up references from the full recent dialogue."""
     message = state["message"]
     history = state.get("conversation_history", [])
+    logger.info("Inside of knowledgeBase_agent")
     retrieval_query = message
     if len(history) > 1:
         try:
@@ -613,6 +643,7 @@ def knowledgeBase_agent(state: SmartDeskState) -> dict:
 
 def explicit_ticket_agent(state: SmartDeskState) -> dict:
     """Only prepare a ticket preview when Jira is already connected."""
+    logger.info("Inside of explicit_ticket_agent")
     conversation_id = state["conversation_id"]
     if not state.get("jira_session"):
         # Do not create a preview that cannot be submitted. Ask the employee to
@@ -652,6 +683,7 @@ def explicit_ticket_agent(state: SmartDeskState) -> dict:
 def _ticket_search_query(message: str) -> str:
     """Remove common ticket-search phrasing and retain the issue description."""
     query = (message or "").strip()
+    logger.info("Inside of _ticket_search_query")
     patterns = [
         r"^\s*(?:is there|are there|if there is)\s+(?:any\s+)?(?:a\s+)?(?:jira\s+)?tickets?\s+(?:created|raised|logged)\s+(?:for|about|on)\s+",
         r"^\s*(?:is there|are there|if there is)\s+(?:a\s+)?jira\s+(?:ticket\s+)?(?:created|raised|logged)\s+(?:for|about|on)\s+",
@@ -673,6 +705,7 @@ def _ticket_search_query(message: str) -> str:
 def ticket_status_agent(state: SmartDeskState) -> dict:
     """Look up a Jira key, list an employee's tickets, or search by issue text."""
     session = state.get("jira_session")
+    logger.info("Inside of ticket_status_agent")
     if not session:
         return {
             "response": {
@@ -782,6 +815,7 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
 
 
 def clarification_node(state: SmartDeskState) -> dict:
+    logger.info("Inside of clarification_node")
     return {
         "response": {
             "type": "clarification",
@@ -792,6 +826,7 @@ def clarification_node(state: SmartDeskState) -> dict:
 
 def route_by_intent(state: SmartDeskState) -> str:
     # A pending preview always resumes the existing confirmation workflow.
+    logger.info("Inside of route_by_intent")
     if (
         state.get("confirm_ticket") is not None
         or _get_pending_ticket(state.get("conversation_id", "")) is not None
@@ -814,6 +849,7 @@ def orchestrator_node(state: SmartDeskState):
     """Dispatch only supported employee-support tasks or simple greetings."""
     # Greetings are the only messages allowed to reach the general-conversation agent.
     # Bypass the LLM router so it cannot reinterpret unrelated requests as casual chat.
+    logger.info("Inside of orchestrator_node")
     if state.get("intent") == "greeting":
         task = type("GreetingTask", (), {
             "agent": "general_conversation_agent",
@@ -910,17 +946,26 @@ def orchestrator_node(state: SmartDeskState):
 def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[Any]) -> dict[str, Any]:
     """Run a bounded specialist tool loop; each tool is scoped to the current request/session."""
     task = state.get("task_description") or state.get("message", "")
+    logger.info("Inside of _run_tool_agent")
+    history = state.get("conversation_history", [])
+    memory_context = next((str(item.get("content", "")) for item in history if item.get("role") == "memory"), "")
+    employee_context = f"\n\n{memory_context}" if memory_context else ""
+    prior_dialogue = _conversation_transcript(history, max_chars=4500)
+    dialogue_context = (
+        f"\n\nRelevant prior employee conversation history (context only; the latest request takes precedence):\n{prior_dialogue}"
+        if prior_dialogue else ""
+    )
     if not agent_tools:
         result = llm.invoke([
             SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name]),
-            HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}"),
+            HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{dialogue_context}"),
         ])
         return {"answer": str(result.content), "sources": []}
 
     model = llm.bind_tools(agent_tools)
     messages = [
         SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name] + " Use your tools when evidence or Jira records are needed. Do not exceed the available tools."),
-        HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}"),
+        HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{dialogue_context}"),
     ]
     tools_by_name = {item.name: item for item in agent_tools}
     collected_sources: list[dict[str, Any]] = []
@@ -999,7 +1044,7 @@ def general_conversation_agent(state: SmartDeskState) -> dict:
 
 def synthesizer_node(state: SmartDeskState) -> dict:
     """Merge parallel specialist outputs with a maximum of 3 unique knowledge sources."""
-
+    logger.info("Inside of synthesizer_node")
     results = state.get("agent_results", [])
 
     if not results:
@@ -1102,9 +1147,7 @@ def build_smartdesk_graph():
     # authoritative for cross-process conversation persistence.
     return graph.compile(checkpointer=MemorySaver())
 
-
 smartdesk_graph = build_smartdesk_graph()
-
 
 def _run_smartdesk_graph_impl(
     *,
@@ -1117,8 +1160,10 @@ def _run_smartdesk_graph_impl(
     ticket_fields: dict | None = None,
     jira_session: dict | None = None,
     return_debug: bool = False,
+    employee_id: str | None = None,
 ) -> dict:
     message = (message or "").strip()
+    logger.info("Inside of _run_smartdesk_graph_impl")
     if not conversation_id or not message:
         raise ValueError("conversation_id and message are required")
 
@@ -1130,6 +1175,7 @@ def _run_smartdesk_graph_impl(
     # continue its existing HITL workflow without reclassifying the message.
     has_pending_ticket = _get_pending_ticket(conversation_id) is not None
     effective_intent = intent
+    prior_employee_history: list[dict[str, Any]] = []
     if confirm_ticket is None and not has_pending_ticket:
         # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.
         blocked = check_input(message)
@@ -1140,6 +1186,38 @@ def _run_smartdesk_graph_impl(
                     "_debug": {"intent": "blocked", "sources": [], "context": ""},
                 }
             return blocked
+
+        # Persist each safe employee question independently of the current chat ID.
+        # This SQLite history survives Redis expiry, new chats and browser sessions.
+        if employee_id:
+            try:
+                remember_employee_turn(employee_id, "user", message, conversation_id)
+            except Exception:
+                logger.exception("Could not persist employee question history")
+
+        if employee_id:
+            try:
+                prior_employee_history = retrieve_employee_conversation_history(
+                    employee_id, message, limit=30, exclude_conversation_id=conversation_id
+                )
+            except Exception:
+                logger.exception("Could not retrieve cross-session employee history")
+
+        # A direct history question should return the employee's own saved questions
+        # rather than being rejected by the general employee-support intent classifier.
+        if employee_id and _HISTORY_LOOKUP_PATTERN.search(message):
+            prior_questions = [
+                item for item in prior_employee_history if item.get("role") == "user"
+            ][-10:]
+            if prior_questions:
+                lines = [f"{index}. {item['content']}" for index, item in enumerate(prior_questions, 1)]
+                answer = "I found these questions from your earlier chat sessions:\n" + "\n".join(lines)
+            else:
+                answer = "I couldn't find any earlier questions for this topic in your saved chat history yet."
+            response = {"type": "conversation_history", "answer": answer, "message": answer}
+            _remember_assistant_response(conversation_id, response, employee_id)
+            return response
+
         # Deterministic exclusions for common non-support requests. These run
         # before the LLM so jokes and personal questions cannot enter free-form chat.
         obvious_out_of_scope = bool(re.search(
@@ -1162,7 +1240,7 @@ def _run_smartdesk_graph_impl(
                             {
                                 "message": message,
                                 "conversation": _conversation_transcript(
-                                    session_memory.get("messages", [])
+                                    prior_employee_history + session_memory.get("messages", [])
                                 ),
                             }
                         ),
@@ -1193,6 +1271,23 @@ def _run_smartdesk_graph_impl(
                 else "other"
             )
 
+    # Long-term memory is scoped to the authenticated employee, not the
+    # conversation ID. Facts survive new conversations and browser sessions.
+    memory_history = list(session_memory.get("messages", []))
+    if employee_id:
+        try:
+            remember_employee_message(employee_id, message, conversation_id)
+            long_term_facts = retrieve_employee_memories(employee_id, message, limit=5)
+            memory_context = format_memory_context(long_term_facts)
+            if memory_context:
+                memory_history = [{"role": "memory", "content": memory_context}] + memory_history
+            # Add prior-session employee turns as context for follow-up questions.
+            # The current conversation is excluded because Redis already contains it.
+            if prior_employee_history:
+                memory_history = prior_employee_history + memory_history
+        except Exception:
+            logger.exception("Long-term memory operation failed; continuing without it")
+
     state: SmartDeskState = {
         "conversation_id": conversation_id,
         "message": message,
@@ -1202,7 +1297,7 @@ def _run_smartdesk_graph_impl(
         "ticket_description_override": ticket_description_override,
         "ticket_fields": ticket_fields,
         "jira_session": jira_session,
-        "conversation_history": session_memory.get("messages", []),
+        "conversation_history": memory_history,
         "last_ticket_key": session_memory.get("last_ticket_key"),
         "active_issue_context": session_memory.get("active_issue_context", ""),
     }
@@ -1226,7 +1321,7 @@ def _run_smartdesk_graph_impl(
     with retrieval_budget(3), trace_context:
         result = smartdesk_graph.invoke(state, config=graph_config)
     response = result.get("response", {"type": "error", "message": "No response was produced."})
-    _remember_assistant_response(conversation_id, response)
+    _remember_assistant_response(conversation_id, response, employee_id)
     if return_debug:
         rag_res = result.get("rag_result") or {}
         sources = rag_res.get("sources", [])
@@ -1254,8 +1349,10 @@ def run_smartdesk_graph(
     ticket_fields: dict | None = None,
     jira_session: dict | None = None,
     return_debug: bool = False,
+    employee_id: str | None = None,
 ) -> dict:
     """Trace one privacy-filtered root run; suppress raw nested child payloads."""
+    logger.info("Inside of run_smartdesk_graph")
     return _run_smartdesk_graph_impl(
         conversation_id=conversation_id,
         message=message,
@@ -1266,4 +1363,5 @@ def run_smartdesk_graph(
         ticket_fields=ticket_fields,
         jira_session=jira_session,
         return_debug=return_debug,
+        employee_id=employee_id,
     )

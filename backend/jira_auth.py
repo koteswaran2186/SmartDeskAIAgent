@@ -17,7 +17,9 @@ from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from backend.session_store import session_store
+from backend.config import get_logger
 
+logger = get_logger("jira_auth")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
 
@@ -34,7 +36,6 @@ COOKIE_NAME = "smartdesk_jira_session"
 OAUTH_STATE_TTL = int(os.getenv("JIRA_OAUTH_STATE_TTL_SECONDS", "600"))
 COOKIE_TTL = int(os.getenv("JIRA_AUTH_SESSION_TTL_SECONDS", str(30 * 24 * 60 * 60)))
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true" if os.getenv("APP_ENV", "development").lower() == "production" else "false").strip().lower() in {"1", "true", "yes", "on"}
-logger = logging.getLogger(__name__)
 
 
 def configured() -> bool:
@@ -58,10 +59,12 @@ def _fernet() -> Fernet:
 
 
 def _encrypt_session(session: dict) -> str:
+    logger.info("Inside of _encrypt_session")
     return _fernet().encrypt(json.dumps(session, separators=(",", ":")).encode()).decode()
 
 
 def _decrypt_session(value: str) -> dict:
+    logger.info("Inside of _decrypt_session")
     try:
         decoded = _fernet().decrypt(value.encode()).decode()
         result = json.loads(decoded)
@@ -77,6 +80,7 @@ def _decrypt_session(value: str) -> dict:
 
 
 def _redis_unavailable(exc: Exception) -> HTTPException:
+    logger.info("Inside of _redis_unavailable")
     logger.exception("Redis operation failed during Jira authentication")
     return HTTPException(
         status_code=503,
@@ -86,6 +90,7 @@ def _redis_unavailable(exc: Exception) -> HTTPException:
 
 
 def start_login(request: Request, employee_identity: str) -> RedirectResponse:
+    logger.info("Inside of start_login")
     if not configured():
         raise HTTPException(
             503,
@@ -140,6 +145,7 @@ def start_login(request: Request, employee_identity: str) -> RedirectResponse:
 
 
 def finish_login(code: str, state: str, request: Request, employee_identity: str) -> tuple[str, dict]:
+    logger.info("Inside of finish_login")
     if not code or not state:
         raise HTTPException(400, "Atlassian did not return an authorization code and state.")
     try:
@@ -244,6 +250,7 @@ def finish_login(code: str, state: str, request: Request, employee_identity: str
 
 
 def _load_session(sid: str) -> dict | None:
+    logger.info("Inside of _load_session")
     try:
         encrypted = session_store.get_jira_session(sid)
     except Exception as exc:
@@ -252,6 +259,7 @@ def _load_session(sid: str) -> dict | None:
 
 
 def _refresh_session(sid: str, session: dict) -> dict | None:
+    logger.info("Inside of _refresh_session")
     # Lock + reload prevents concurrent workers from reusing a rotated refresh token.
     try:
         lock = session_store.jira_refresh_lock(sid)
@@ -333,6 +341,7 @@ def _refresh_session(sid: str, session: dict) -> dict | None:
 
 
 def get_session(request: Request, employee_identity: str) -> dict | None:
+    logger.info("Inside of get_session")
     sid = request.cookies.get(COOKIE_NAME)
     if not sid:
         return None
@@ -351,6 +360,7 @@ def get_session(request: Request, employee_identity: str) -> dict | None:
 
 
 def disconnect(request: Request, employee_identity: str) -> str | None:
+    logger.info("Inside of disconnect")
     sid = request.cookies.get(COOKIE_NAME)
     if sid:
         try:

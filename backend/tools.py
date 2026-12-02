@@ -14,6 +14,7 @@ logger = get_logger("backend.tools")
 @tool
 def search_employee_knowledge(question: str) -> str:
     """Search the approved HR, IT, payroll and onboarding knowledge base."""
+    logger.info("Inside of search_employee_knowledge")
     result = ask_knowledge_base(question)
     if result.get("escalate"):
         return result.get("answer", "I don't have enough information.")
@@ -30,6 +31,7 @@ def build_jira_ticket_status_tool(session: dict, employee_email: str | None = No
     @tool("get_jira_ticket_status")
     def get_jira_ticket_status(issue_key: str) -> dict:
         """Get the latest Jira ticket status, assignee, priority, dates, description and comments by issue key (for example SD-123)."""
+        logger.info("Inside of get_jira_ticket_status")
         ticket = get_ticket_details(session, issue_key)
         owner = str(ticket.get("employee_email") or "").strip().lower()
         if not employee_email or owner != employee_email.strip().lower():
@@ -41,11 +43,13 @@ def build_jira_ticket_status_tool(session: dict, employee_email: str | None = No
 
 def build_knowledge_agent_tool(domain: str):
     """Create a domain-scoped RAG tool for an HR/Policy or IT specialist."""
+    logger.info("Inside of build_knowledge_agent_tool")
     safe_domain = str(domain or "employee support")[:120]
 
     @tool(f"search_{'it' if 'IT' in safe_domain.upper() else 'hr_policy'}_knowledge")
     def search_domain_knowledge(question: str) -> str:
         """Search SmartDesk's approved ChromaDB knowledge base for this specialist domain."""
+        logger.info("Inside of search_domain_knowledge")
         result = ask_knowledge_base(
             f"Domain: {safe_domain}. Employee question: {question}"
         )
@@ -64,6 +68,7 @@ def build_jira_agent_tools(session: dict, employee_email: str | None = None):
     @tool("search_authenticated_jira_tickets")
     def search_jira(query: str) -> str:
         """Search Jira issues visible to the currently authenticated employee's Jira connection."""
+        logger.info("Inside of search_jira")
         return str(search_tickets_by_query(session, query, max_results=50, employee_email=employee_email))
 
     tools = [search_jira, build_jira_ticket_status_tool(session, employee_email)]
@@ -71,6 +76,7 @@ def build_jira_agent_tools(session: dict, employee_email: str | None = None):
         @tool("list_authenticated_employee_tickets")
         def list_my_tickets() -> str:
             """List Jira tickets associated with the currently authenticated employee."""
+            logger.info("Inside of list_my_tickets")
             return str(get_employee_tickets(session, employee_email, max_results=1000))
         tools.append(list_my_tickets)
     return tools

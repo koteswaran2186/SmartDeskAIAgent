@@ -19,6 +19,7 @@ from typing import Any
 from dotenv import load_dotenv
 from fastapi import HTTPException, Request, Response
 
+from backend.config import get_logger
 from backend.session_store import session_store
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -32,8 +33,10 @@ HASH_ITERATIONS = 310_000
 LOGIN_FAILURE_LIMIT = int(os.getenv("SMARTDESK_LOGIN_FAILURE_LIMIT", "8"))
 LOGIN_FAILURE_WINDOW_SECONDS = int(os.getenv("SMARTDESK_LOGIN_FAILURE_WINDOW_SECONDS", "900"))
 
+logger = get_logger("employee_auth")
 
 def hash_password(password: str, *, salt: bytes | None = None, iterations: int = HASH_ITERATIONS) -> str:
+    logger.info("Inside of hash_password")
     if len(password) < 10:
         raise ValueError("Employee passwords must be at least 10 characters long.")
     salt = salt or secrets.token_bytes(16)
@@ -46,6 +49,7 @@ def hash_password(password: str, *, salt: bytes | None = None, iterations: int =
 
 
 def verify_password(password: str, encoded: str) -> bool:
+    logger.info("Inside of verify_password")
     try:
         algorithm, iterations, salt_text, digest_text = encoded.split("$", 3)
         if algorithm != "pbkdf2_sha256":
@@ -59,6 +63,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
 
 def _employee_records() -> dict[str, dict[str, Any]]:
+    logger.info("Inside of _employee_records")
     raw = os.getenv("SMARTDESK_EMPLOYEE_USERS_JSON", "").strip()
     if not raw:
         return {}
@@ -87,20 +92,24 @@ def _employee_records() -> dict[str, dict[str, Any]]:
 
 
 def _session_key(token: str) -> str:
+    logger.info("Inside of _session_key")
     return SESSION_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def _failure_key(username: str) -> str:
+    logger.info("Inside of _failure_key")
     safe_id = hashlib.sha256(username.strip().casefold().encode("utf-8")).hexdigest()
     return "smartdesk:employee:login_failures:" + safe_id
 
 
 def login_is_rate_limited(username: str) -> bool:
+    logger.info("Inside of login_is_rate_limited")
     count = int(session_store.client.get(_failure_key(username)) or 0)
     return count >= LOGIN_FAILURE_LIMIT
 
 
 def record_login_failure(username: str) -> None:
+    logger.info("Inside of record_login_failure")
     key = _failure_key(username)
     count = session_store.client.incr(key)
     if count == 1:
@@ -108,10 +117,12 @@ def record_login_failure(username: str) -> None:
 
 
 def clear_login_failures(username: str) -> None:
+    logger.info("Inside of clear_login_failures")
     session_store.client.delete(_failure_key(username))
 
 
 def authenticate(username: str, password: str) -> dict[str, Any] | None:
+    logger.info("Inside of authenticate")
     user = _employee_records().get(username.strip().casefold())
     if not user or not verify_password(password, user["password_hash"]):
         # Perform a dummy PBKDF2 for unknown usernames to reduce timing leakage.
@@ -121,6 +132,7 @@ def authenticate(username: str, password: str) -> dict[str, Any] | None:
 
 
 def create_session(user: dict[str, Any]) -> str:
+    logger.info("Inside of create_session")
     token = secrets.token_urlsafe(48)
     session_store.client.set(
         _session_key(token),
@@ -131,6 +143,7 @@ def create_session(user: dict[str, Any]) -> str:
 
 
 def get_employee(request: Request) -> dict[str, Any] | None:
+    logger.info("Inside of get_employee")
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         return None
@@ -147,6 +160,7 @@ def get_employee(request: Request) -> dict[str, Any] | None:
 
 
 def require_employee(request: Request) -> dict[str, Any]:
+    logger.info("Inside of require_employee")
     employee = get_employee(request)
     if not employee:
         raise HTTPException(status_code=401, detail="Please sign in with your employee username and password.")
@@ -154,6 +168,7 @@ def require_employee(request: Request) -> dict[str, Any]:
 
 
 def set_session_cookie(response: Response, token: str) -> None:
+    logger.info("Inside of set_session_cookie")
     response.set_cookie(
         COOKIE_NAME,
         token,
@@ -166,6 +181,7 @@ def set_session_cookie(response: Response, token: str) -> None:
 
 
 def clear_session(request: Request, response: Response) -> None:
+    logger.info("Inside of clear_session")
     token = request.cookies.get(COOKIE_NAME)
     if token:
         session_store.client.delete(_session_key(token))

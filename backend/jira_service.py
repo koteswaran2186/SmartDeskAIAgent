@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 
 from backend.retry import retry_call
 from backend.tracing import traceable
+from backend.config import get_logger
+
+logger = get_logger("jira_service")
 
 # Load the project-root .env regardless of the process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -24,6 +27,7 @@ def _employee_email_field() -> str:
     rather than sending an empty field name or silently searching a different field.
     """
     field = os.getenv("JIRA_EMAIL_FIELD", "customfield_10044").strip()
+    logger.info(f"Inside of _employee_email_field")
     if not re.fullmatch(r"customfield_\d+", field):
         raise RuntimeError(
             "JIRA_EMAIL_FIELD must be the Jira custom-field API name, "
@@ -34,6 +38,7 @@ def _employee_email_field() -> str:
 
 def _employee_email_jql_field() -> str:
     field = _employee_email_field()
+    logger.info("Inside of _employee_email_jql_field")
     return f"cf[{field.removeprefix('customfield_')}]"
 
 
@@ -42,6 +47,7 @@ def _jira_read_request(method: str, url: str, **kwargs):
 
     def send():
         response = requests.request(method, url, **kwargs)
+        logger.info(f"Sending Jira ")
         if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
             error = requests.HTTPError(
                 f"Transient Jira HTTP response: {response.status_code}", response=response
@@ -53,6 +59,7 @@ def _jira_read_request(method: str, url: str, **kwargs):
 
 
 def _jira_headers(session: dict) -> dict[str, str]:
+    logger.info("Inside of _jira_headers")
     access_token = (session or {}).get("access_token")
     if not access_token:
         raise PermissionError("Jira access token is missing. Please reconnect Jira.")
@@ -64,6 +71,7 @@ def _jira_headers(session: dict) -> dict[str, str]:
 
 
 def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
+    logger.info("Inside of _resolve_issue_type")
     """Resolve and validate the configured issue type against this project's create metadata."""
     configured_id = os.getenv("JIRA_ISSUE_TYPE_ID", "").strip()
     configured_name = os.getenv("JIRA_ISSUE_TYPE_NAME", "Task").strip()
@@ -128,6 +136,7 @@ def create_ticket(
     priority: str = "Medium",
     labels: list[str] | None = None,
 ) -> dict[str, Any]:
+    logger.info("Inside of create_ticket")
     if not session:
         raise PermissionError(
             "Jira is not connected. Select Connect Jira and authorize your account first."
@@ -225,6 +234,7 @@ def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
     issue_type = fields.get("issuetype") or {}
     assignee = fields.get("assignee") or {}
     key = issue.get("key")
+    logger.info("Inside of _format_issue")
     return {
         "id": issue.get("id"),
         "key": key,
@@ -276,6 +286,7 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
 
 def _extract_adf_text(value: Any) -> str:
     """Convert Jira Atlassian Document Format into readable text."""
+    logger.info("Inside of _extract_adf_text")
     if isinstance(value, str):
         return value
 
@@ -308,7 +319,7 @@ def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
 
     if not session:
         raise PermissionError("Jira is not connected.")
-
+    logger.info("Inside of get_ticket_details")
     issue_key = (issue_key or "").strip().upper()
 
     if not re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", issue_key):
@@ -406,6 +417,7 @@ def _search_issues_by_jql(
         )
 
     url = f"https://api.atlassian.com/ex/jira/{session['cloud_id']}/rest/api/3/search/jql"
+    logger.info("Inside of _search_issues_by_jql")
     page_size = 100
     limit = max(1, min(int(max_results), 1000))
     results: list[dict[str, Any]] = []
@@ -466,6 +478,7 @@ def get_employee_tickets(
     Jira enhanced search pages are followed until the result set is exhausted
     or the safety cap (max_results, at most 1000) is reached.
     """
+    logger.info("Inside of get_employee_tickets")
     employee_email = (employee_email or "").strip().lower()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
         raise ValueError("A valid employee email address is required to search tickets.")

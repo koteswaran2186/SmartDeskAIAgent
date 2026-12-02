@@ -13,7 +13,9 @@ from typing import Any, cast
 import redis
 from dotenv import load_dotenv
 from redis.exceptions import RedisError
+from backend.config import get_logger
 
+logger = get_logger("session_store")
 # Load project-root settings before constructing the Redis client. main.py imports
 # jira_auth before config.py, so this module must not rely on config import order.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -22,8 +24,8 @@ load_dotenv(PROJECT_ROOT / ".env", override=False)
 _HITL_PENDING_TTL_SECONDS = int(os.getenv("SMARTDESK_HITL_PENDING_TTL_SECONDS", "1800"))
 _HITL_COMPLETED_TTL_SECONDS = int(os.getenv("SMARTDESK_HITL_COMPLETED_TTL_SECONDS", "3600"))
 
-
 def _get_pending_ticket(conversation_id: str) -> dict[str, Any] | None:
+    logger.info("Inside of _get_pending_ticket")
     memory = session_store.get(conversation_id) or {}
     pending = memory.get("pending_ticket")
     if not isinstance(pending, dict):
@@ -35,6 +37,7 @@ def _get_pending_ticket(conversation_id: str) -> dict[str, Any] | None:
 
 
 def _set_pending_ticket(conversation_id: str, pending: dict[str, Any]) -> None:
+    logger.info("Inside of _set_pending_ticket")
     pending_record = {**pending, "created_at": time.time()}
 
     def update(memory: dict[str, Any]) -> dict[str, Any]:
@@ -46,6 +49,7 @@ def _set_pending_ticket(conversation_id: str, pending: dict[str, Any]) -> None:
 
 
 def _clear_pending_ticket(conversation_id: str) -> None:
+    logger.info("Inside of _clear_pending_ticket")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
         memory.pop("pending_ticket", None)
         return memory
@@ -54,6 +58,7 @@ def _clear_pending_ticket(conversation_id: str) -> None:
 
 
 def _get_completed_ticket(conversation_id: str) -> dict[str, Any] | None:
+    logger.info("Inside of _get_completed_ticket")
     memory = session_store.get(conversation_id) or {}
     completed = memory.get("completed_ticket")
     if not isinstance(completed, dict):
@@ -64,6 +69,7 @@ def _get_completed_ticket(conversation_id: str) -> dict[str, Any] | None:
 
 
 def _set_completed_ticket(conversation_id: str, response: dict[str, Any]) -> None:
+    logger.info("Inside of _set_completed_ticket")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
         memory.pop("pending_ticket", None)
         memory["completed_ticket"] = {"response": response, "completed_at": time.time()}
@@ -71,11 +77,11 @@ def _set_completed_ticket(conversation_id: str, response: dict[str, Any]) -> Non
 
     session_store.update(conversation_id, update)
 
-
 class RedisSessionStore:
     """Shared Redis client for conversation memory and Jira authentication."""
 
     def __init__(self) -> None:
+        logger.info("Initializing RedisSessionStore")
         self.url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
         self.prefix = os.getenv("REDIS_KEY_PREFIX", "smartdesk:session:")
         self.ttl = int(os.getenv("SMARTDESK_SESSION_TTL_SECONDS", "86400"))
@@ -102,12 +108,14 @@ class RedisSessionStore:
     @staticmethod
     def checkpoint_thread_id(conversation_id: str) -> str:
         """Return a stable, non-identifying LangGraph thread ID for this conversation."""
+        logger.info("Inside of checkpoint_thread_id")
         value = (conversation_id or "").strip()
         if not value:
             raise ValueError("A conversation ID is required for LangGraph checkpointing.")
         return "smartdesk:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     def get(self, conversation_id: str) -> dict[str, Any] | None:
+        logger.info("Inside of RedisSessionStore.get")
         key = self.prefix + conversation_id
         raw = self.client.get(key)
         if not isinstance(raw, (str, bytes, bytearray)):
@@ -119,6 +127,7 @@ class RedisSessionStore:
     def update(
         self, conversation_id: str, updater: Callable[[dict[str, Any]], dict[str, Any]]
     ) -> dict[str, Any]:
+        logger.info("Inside of RedisSessionStore.update")
         key = self.prefix + conversation_id
         lock = self.client.lock(key + ":lock", timeout=10, blocking_timeout=5)
         if not lock.acquire():
@@ -137,10 +146,12 @@ class RedisSessionStore:
                 pass
 
     def delete(self, conversation_id: str) -> None:
+        logger.info("Inside of RedisSessionStore.delete")
         self.client.delete(self.prefix + conversation_id)
 
     # ---- Jira OAuth state (single-use) ----
     def set_jira_oauth_state(self, state: str, value: dict[str, Any], ttl: int) -> None:
+        logger.info("Inside of RedisSessionStore.set_jira_oauth_state")
         self.client.set(
             self.jira_state_prefix + state,
             json.dumps(value, separators=(",", ":")),
@@ -149,6 +160,7 @@ class RedisSessionStore:
         )
 
     def consume_jira_oauth_state(self, state: str) -> dict[str, Any] | None:
+        logger.info("Inside of RedisSessionStore.consume_jira_oauth_state")
         """Atomically get and delete OAuth state so it cannot be replayed."""
         key = self.jira_state_prefix + state
         script = "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v"
@@ -159,6 +171,7 @@ class RedisSessionStore:
     def set_jira_session(
         self, session_id: str, encrypted_value: str, ttl: int | None = None
     ) -> None:
+        logger.info("Inside of RedisSessionStore.set_jira_session")
         self.client.set(
             self.jira_session_prefix + session_id,
             encrypted_value,
@@ -166,6 +179,7 @@ class RedisSessionStore:
         )
 
     def get_jira_session(self, session_id: str) -> str | None:
+        logger.info("Inside of RedisSessionStore.get_jira_session")
         key = self.jira_session_prefix + session_id
         value = cast(str | None, self.client.get(key))
         if value:
@@ -173,14 +187,15 @@ class RedisSessionStore:
         return value
 
     def delete_jira_session(self, session_id: str) -> None:
+        logger.info("Inside of RedisSessionStore.delete_jira_session")
         self.client.delete(self.jira_session_prefix + session_id)
 
     def jira_refresh_lock(self, session_id: str):
+        logger.info("Inside of RedisSessionStore.jira_refresh_lock")
         return self.client.lock(
             f"{self.jira_session_prefix}{session_id}:refresh-lock",
             timeout=45,
             blocking_timeout=12,
         )
-
 
 session_store = RedisSessionStore()

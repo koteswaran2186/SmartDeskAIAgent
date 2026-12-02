@@ -11,6 +11,10 @@ import os
 import re
 from collections.abc import Callable
 from typing import Any
+from backend.config import get_logger
+
+
+logger = get_logger("tracing")
 
 try:
     from langsmith import traceable as _langsmith_traceable
@@ -30,6 +34,7 @@ _LONG_TOKEN_RE = re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{20,}|[A-Fa-f0-9]{32,})\b")
 
 
 def _safe_text(value: Any, limit: int = 500) -> str:
+    logger.info("Inside of _safe_text")
     text = str(value or "")
     text = _EMAIL_RE.sub("[EMAIL]", text)
     text = _SECRET_RE.sub(r"\1=[REDACTED]", text)
@@ -39,6 +44,7 @@ def _safe_text(value: Any, limit: int = 500) -> str:
 
 def _redacted_inputs(inputs: Any) -> dict[str, Any]:
     """Record safe request fields only; never serialize arbitrary arguments."""
+    logger.info("Inside of _redacted_inputs")
     if not isinstance(inputs, dict):
         return {"payload": "[INPUT OMITTED]"}
     safe: dict[str, Any] = {}
@@ -57,6 +63,7 @@ def _redacted_inputs(inputs: Any) -> dict[str, Any]:
 
 def _redacted_outputs(outputs: Any) -> dict[str, Any]:
     """Record a short, safe response summary; omit ticket and debug payloads."""
+    logger.info("Inside of _redacted_outputs")
     if not isinstance(outputs, dict):
         return {"result": _safe_text(outputs, 250)}
     safe: dict[str, Any] = {}
@@ -76,6 +83,7 @@ def traceable(
     tags: list[str] | None = None,
 ) -> Callable:
     """Create a trace decorator that stores only the allowlisted fields."""
+    logger.info("Inside of traceable")
     if not LANGSMITH_SDK_AVAILABLE:
         def no_op_decorator(function: Callable) -> Callable:
             return function
@@ -94,6 +102,7 @@ def tracing_status() -> dict[str, Any]:
     enabled = os.getenv("LANGSMITH_TRACING", "false").strip().lower() in {
         "1", "true", "yes", "on"
     }
+    logger.info("Inside of tracing_status")
     return {
         "enabled": enabled and LANGSMITH_SDK_AVAILABLE,
         "configured": bool(os.getenv("LANGSMITH_API_KEY")),

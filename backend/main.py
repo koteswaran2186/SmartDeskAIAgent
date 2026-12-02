@@ -13,6 +13,9 @@ from backend.config import get_logger
 from backend.data import collection_count, load_all_files
 from backend.graph import run_smartdesk_graph
 from backend.session_store import session_store
+from backend.long_term_memory import (
+    initialize_memory_store, list_employee_memories, delete_employee_memory,
+)
 from backend.tracing import tracing_status
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -25,6 +28,12 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger.info("Starting SmartDesk AI Agent FastAPI application.")
+    try:
+        initialize_memory_store()
+        logger.info("Employee long-term memory store initialized.")
+    except Exception:
+        logger.exception("Employee long-term memory initialization failed.")
     try:
         count_before = collection_count()
         logger.info(
@@ -101,6 +110,7 @@ def health():
 
 @app.get("/graph")
 def graph_definition():
+    logger.info("Inside of graph_definition")
     return {
         "format": "mermaid",
         "diagram": (
@@ -120,6 +130,7 @@ def graph_definition():
 
 @app.post("/api/auth/login")
 def employee_login(payload: EmployeeLoginRequest, response: Response):
+    logger.info("Inside of employee_login")
     try:
         if employee_auth.login_is_rate_limited(payload.username):
             raise HTTPException(status_code=429, detail="Too many sign-in attempts. Please wait 15 minutes and try again.")
@@ -140,12 +151,14 @@ def employee_login(payload: EmployeeLoginRequest, response: Response):
 
 @app.get("/api/auth/me")
 def employee_me(request: Request):
+    logger.info("Inside of employee_me")
     user = employee_auth.require_employee(request)
     return {"authenticated": True, "employee": user}
 
 
 @app.post("/api/auth/logout")
 def employee_logout(request: Request, response: Response):
+    logger.info("Inside of employee_logout")
     employee = employee_auth.require_employee(request)
     employee_auth.clear_session(request, response)
     # Disconnect the Jira session too, so another employee using this browser
@@ -163,6 +176,7 @@ def employee_logout(request: Request, response: Response):
 
 @app.get("/api/jira/login")
 def jira_login(request: Request):
+    logger.info("Inside of jira_login")
     employee = employee_auth.require_employee(request)
     return jira_auth.start_login(request, str(employee.get("username", "")))
 
@@ -175,6 +189,7 @@ def jira_callback(
     error: str | None = None,
     error_description: str | None = None,
 ):
+    logger.info("Inside of jira_callback")
     employee = employee_auth.require_employee(request)
     if error:
         logger.warning("Jira OAuth authorization was not completed: %s", error)
@@ -200,6 +215,7 @@ def jira_callback(
 
 @app.get("/api/jira/status")
 def jira_status(request: Request):
+    logger.info("Inside of jira_status")
     employee = employee_auth.require_employee(request)
     session = jira_auth.get_session(request, str(employee.get("username", "")))
     return {
@@ -211,6 +227,7 @@ def jira_status(request: Request):
 
 @app.post("/api/jira/logout")
 def jira_logout(request: Request, response: Response):
+    logger.info("Inside of jira_logout")
     employee = employee_auth.require_employee(request)
     jira_auth.disconnect(request, str(employee.get("username", "")))
     response.delete_cookie(
@@ -223,8 +240,51 @@ def jira_logout(request: Request, response: Response):
     return {"connected": False, "message": "Jira disconnected"}
 
 
+@app.get("/api/memory")
+def get_employee_memory(request: Request):
+    logger.info("Inside of get_employee_memory")
+    employee = employee_auth.require_employee(request)
+    employee_id = str(employee.get("employee_id") or employee.get("username") or "")
+    try:
+        return {"memories": list_employee_memories(employee_id)}
+    except Exception as exc:
+        logger.exception("Could not retrieve employee long-term memory")
+        raise HTTPException(status_code=503, detail="Memory service is temporarily unavailable.") from exc
+
+
+@app.delete("/api/memory/{memory_id}")
+def delete_employee_memory_item(memory_id: int, request: Request):
+    logger.info("Inside of delete_employee_memory_item")
+    employee = employee_auth.require_employee(request)
+    employee_id = str(employee.get("employee_id") or employee.get("username") or "")
+    try:
+        deleted = delete_employee_memory(employee_id, memory_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Memory item not found.")
+        return {"deleted": True, "memory_id": memory_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not delete employee long-term memory")
+        raise HTTPException(status_code=503, detail="Memory service is temporarily unavailable.") from exc
+
+
+@app.delete("/api/memory")
+def clear_employee_memory(request: Request):
+    logger.info("Inside of clear_employee_memory")
+    employee = employee_auth.require_employee(request)
+    employee_id = str(employee.get("employee_id") or employee.get("username") or "")
+    try:
+        deleted = delete_employee_memory(employee_id)
+        return {"deleted": True, "count": deleted}
+    except Exception as exc:
+        logger.exception("Could not clear employee long-term memory")
+        raise HTTPException(status_code=503, detail="Memory service is temporarily unavailable.") from exc
+
+
 @app.post("/chat")
 def chat(request: ChatRequest, http_request: Request):
+    logger.info("Inside of chat")
     employee = employee_auth.require_employee(http_request)
     client_conversation_id = request.conversation_id or str(uuid4())
     # Namespace conversation memory by authenticated username so one employee
@@ -238,6 +298,7 @@ def chat(request: ChatRequest, http_request: Request):
             # The authenticated account is authoritative; never trust an email
             # supplied by the browser or typed into a ticket preview.
             employee_email=str(employee["email"]),
+            employee_id=str(employee.get("employee_id") or employee.get("username") or ""),
             confirm_ticket=request.confirm_ticket,
             ticket_description_override=request.ticket_description_override,
             # Authenticated employee identity is authoritative. Ignore any

@@ -8,12 +8,15 @@ from collections.abc import Callable
 from typing import TypeVar
 
 import requests
+from backend.config import get_logger
 
+logger = get_logger("retry")
 T = TypeVar("T")
 _RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
 
 
 def is_transient_error(exc: BaseException) -> bool:
+    logger.info("Inside of is_transient_error")
     if isinstance(exc, (requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError)):
         return True
     response = getattr(exc, "response", None)
@@ -38,11 +41,13 @@ def retry_call(
     Validation/authentication/permission errors are not retried. Callers must
     not use this helper for non-idempotent ticket-creation POST requests.
     """
+    logger.info("Inside of retry_call")
     attempts = max(1, min(int(attempts), 4))
     for attempt in range(1, attempts + 1):
         try:
             return operation()
         except Exception as exc:
+            logger.info("Inside of retry_call exception handling")
             if attempt >= attempts or not retry_if(exc):
                 raise
             delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
