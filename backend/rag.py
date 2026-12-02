@@ -180,7 +180,6 @@ def _get_bm25_index() -> dict[str, Any]:
 
 def _tokens(text: str) -> list[str]:
     """Simple, dependency-free lexical tokenizer for BM25."""
-    logger.info("Inside of _tokens")
     return re.findall(r"[a-z0-9][a-z0-9_'-]*", (text or "").lower())
 
 

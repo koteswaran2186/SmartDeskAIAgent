@@ -106,10 +106,15 @@ def _explain_ticket_data(question: str, data: Any) -> str:
 _SESSION_MAX_MESSAGES = int(os.getenv("SMARTDESK_SESSION_MAX_MESSAGES", "12"))
 _EMAIL_PATTERN = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
 _HISTORY_LOOKUP_PATTERN = re.compile(
-    r"\b(?:what\s+(?:did|have)\s+i\s+asked?|previous\s+questions?|"
-    r"earlier\s+(?:chat|conversation|session)|last\s+conversation|"
-    r"show\s+(?:me\s+)?(?:my\s+)?(?:recent\s+)?questions?|"
-    r"my\s+question\s+history)\b", re.IGNORECASE,
+    r"\b(?:what\s+(?:(?:did|have)\s+i\s+ask(?:ed)?|are\s+the)\b.{0,70}"
+    r"(?:question|questions|list|history)|"
+    r"(?:what|which)\s+questions?\s+(?:did\s+i\s+)?ask(?:ed)?|"
+    r"what\s+(?:did|have)\s+i\s+ask(?:ed)?\s+(?:about|regarding|on)\b|"
+    r"(?:previous|earlier|past|recent)\s+(?:chat|conversation|session|questions?|messages?)|"
+    r"last\s+conversation|show\s+(?:me\s+)?(?:my\s+)?(?:recent\s+)?questions?|"
+    r"list\s+(?:all\s+)?(?:my\s+)?questions?|"
+    r"my\s+question\s+history|what\s+did\s+i\s+ask\s+(?:earlier|before|just\s+now))\b",
+    re.IGNORECASE,
 )
 
 
@@ -184,7 +189,6 @@ def _remember_assistant_response(
         return
     logger.info("Inside of _remember_assistant_response")
     content = response.get("answer") or response.get("message")
-    logger.info("Inside of explain_ticket_data")
     if response.get("type") == "ticket_created":
         ticket = response.get("ticket") or {}
         content = f"Created Jira ticket {ticket.get('key', '')}: {ticket.get('summary', '')}"
@@ -311,7 +315,9 @@ def _prepare_ticket(
     _set_pending_ticket(conversation_id, pending)
     return _preview_payload(conversation_id, pending)
 
+
 duplicate_check_chain = DUPLICATE_CHECK_PROMPT | llm.with_structured_output(DuplicateTicketDecision, method="function_calling")
+
 
 def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
     """Use Jira's employee-email search plus exact/LLM similarity checks before creation."""
@@ -1147,7 +1153,9 @@ def build_smartdesk_graph():
     # authoritative for cross-process conversation persistence.
     return graph.compile(checkpointer=MemorySaver())
 
+
 smartdesk_graph = build_smartdesk_graph()
+
 
 def _run_smartdesk_graph_impl(
     *,
@@ -1191,17 +1199,21 @@ def _run_smartdesk_graph_impl(
         # This SQLite history survives Redis expiry, new chats and browser sessions.
         if employee_id:
             try:
-                remember_employee_turn(employee_id, "user", message, conversation_id)
+                history_query = "" if _HISTORY_LOOKUP_PATTERN.search(message) and not re.search(
+                    r"\b(?:about|regarding|on)\s+[a-z0-9_-]+", message, re.IGNORECASE
+                ) else message
+                prior_employee_history = retrieve_employee_conversation_history(
+                    employee_id, history_query, limit=60
+                )
             except Exception:
                 logger.exception("Could not persist employee question history")
 
-        if employee_id:
+            # Persist each safe employee question independently of the current
+            # chat ID. SQLite history survives Redis expiry and new browser chats.
             try:
-                prior_employee_history = retrieve_employee_conversation_history(
-                    employee_id, message, limit=30, exclude_conversation_id=conversation_id
-                )
+                remember_employee_turn(employee_id, "user", message, conversation_id)
             except Exception:
-                logger.exception("Could not retrieve cross-session employee history")
+                logger.exception("Could not persist employee question history")
 
         # A direct history question should return the employee's own saved questions
         # rather than being rejected by the general employee-support intent classifier.
@@ -1281,8 +1293,8 @@ def _run_smartdesk_graph_impl(
             memory_context = format_memory_context(long_term_facts)
             if memory_context:
                 memory_history = [{"role": "memory", "content": memory_context}] + memory_history
-            # Add prior-session employee turns as context for follow-up questions.
-            # The current conversation is excluded because Redis already contains it.
+            # Add durable employee turns from this and previous conversations as
+            # context; this is independent of Redis TTL and conversation IDs.
             if prior_employee_history:
                 memory_history = prior_employee_history + memory_history
         except Exception:
