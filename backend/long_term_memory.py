@@ -80,6 +80,18 @@ def initialize_memory_store() -> None:
             created_at REAL NOT NULL
         )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_employee_history_recent ON employee_conversation_history(employee_id, created_at DESC)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS employee_query_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id TEXT NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            question_hash TEXT NOT NULL,
+            embedding_json TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            UNIQUE(employee_id, question_hash)
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_employee_query_cache_employee ON employee_query_cache(employee_id, updated_at DESC)")
 
 
 def _safe_employee_id(employee_id: str | None) -> str:
@@ -259,6 +271,84 @@ def retrieve_employee_conversation_history(
     return sorted(selected, key=lambda item: item["created_at"])
 
 
+def remember_employee_query_answer(
+    employee_id: str, question: str, answer: str
+) -> bool:
+    """Persist a reusable employee-scoped question/answer pair."""
+    employee_id = _safe_employee_id(employee_id)
+    question = re.sub(r"\s+", " ", (question or "")).strip()
+    answer = re.sub(r"\s+", " ", (answer or "")).strip()
+    if not question or not answer or len(question) > 2000 or len(answer) > 6000:
+        return False
+    if _SENSITIVE_VALUE.search(question) or _BLOCKED.search(question) or _UNSAFE_MEMORY.search(question):
+        return False
+    if _SENSITIVE_VALUE.search(answer) or _BLOCKED.search(answer) or _UNSAFE_MEMORY.search(answer):
+        return False
+    normalized = re.sub(r"[^a-z0-9]+", " ", question.casefold()).strip()
+    question_hash = hashlib.sha256(normalized.encode()).hexdigest()
+    vector = _embedding(question)
+    now = time.time()
+    with _DB_LOCK, _connect() as conn:
+        conn.execute(
+            """INSERT INTO employee_query_cache
+               (employee_id, question, answer, question_hash, embedding_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(employee_id, question_hash) DO UPDATE SET
+                 question=excluded.question, answer=excluded.answer,
+                 embedding_json=COALESCE(excluded.embedding_json, employee_query_cache.embedding_json),
+                 updated_at=excluded.updated_at""",
+            (employee_id, question, answer, question_hash, json.dumps(vector) if vector else None, now, now),
+        )
+    return True
+
+
+def retrieve_cached_employee_answer(
+    employee_id: str, question: str, limit: int = 100
+) -> dict[str, Any] | None:
+    """Find a strong exact/semantic match in this employee's saved Q&A cache."""
+    employee_id = _safe_employee_id(employee_id)
+    query = re.sub(r"\s+", " ", (question or "")).strip()
+    if not query:
+        return None
+    normalized = re.sub(r"[^a-z0-9]+", " ", query.casefold()).strip()
+    query_hash = hashlib.sha256(normalized.encode()).hexdigest()
+    with _DB_LOCK, _connect() as conn:
+        exact = conn.execute(
+            "SELECT question, answer, created_at FROM employee_query_cache WHERE employee_id=? AND question_hash=?",
+            (employee_id, query_hash),
+        ).fetchone()
+        if exact:
+            return dict(exact)
+        rows = conn.execute(
+            "SELECT question, answer, embedding_json, created_at FROM employee_query_cache "
+            "WHERE employee_id=? ORDER BY updated_at DESC LIMIT ?", (employee_id, max(1, min(limit, 300)))
+        ).fetchall()
+    if not rows:
+        return None
+    q_terms = {w for w in re.findall(r"[a-z0-9]+", normalized) if len(w) > 2 and w not in _STOP}
+    q_vector = _embedding(query)
+    best_score, best = 0.0, None
+    for row in rows:
+        candidate_terms = {w for w in re.findall(r"[a-z0-9]+", row["question"].casefold()) if len(w) > 2 and w not in _STOP}
+        overlap = len(q_terms & candidate_terms) / max(1, len(q_terms | candidate_terms))
+        semantic = 0.0
+        if q_vector and row["embedding_json"]:
+            try:
+                import numpy as np
+                a, b = np.asarray(q_vector), np.asarray(json.loads(row["embedding_json"]))
+                denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+                semantic = float(np.dot(a, b) / denom) if denom else 0.0
+            except Exception:
+                semantic = 0.0
+        score = max(overlap, semantic)
+        if score > best_score:
+            best_score, best = score, row
+    # Conservative thresholds avoid serving a stale answer to a different question.
+    if best and (best_score >= 0.82 or (best_score >= 0.68 and len(q_terms) >= 3)):
+        return {"question": best["question"], "answer": best["answer"], "created_at": best["created_at"], "score": best_score}
+    return None
+
+
 def list_employee_memories(employee_id: str) -> list[dict[str, Any]]:
     logger.info("Inside of list_employee_memories")
     employee_id = _safe_employee_id(employee_id)
@@ -276,7 +366,10 @@ def delete_employee_memory(employee_id: str, memory_id: int | None = None) -> in
             history_cursor = conn.execute(
                 "DELETE FROM employee_conversation_history WHERE employee_id=?", (employee_id,)
             )
-            return cursor.rowcount + history_cursor.rowcount
+            cache_cursor = conn.execute(
+                "DELETE FROM employee_query_cache WHERE employee_id=?", (employee_id,)
+            )
+            return cursor.rowcount + history_cursor.rowcount + cache_cursor.rowcount
         cursor = conn.execute(
             "DELETE FROM employee_memories WHERE employee_id=? AND id=?",
             (employee_id, memory_id),

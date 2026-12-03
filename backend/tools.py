@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from langchain_core.tools import tool
 
@@ -39,9 +40,19 @@ def build_jira_ticket_status_tool(session: dict, employee_email: str | None = No
         logger.info("Inside of get_jira_ticket_status")
         try:
             ticket = get_ticket_details(session, issue_key)
-        except JiraTicketNotFoundError:
+        except (JiraTicketNotFoundError, LookupError):
             # Do not reveal whether the issue is missing or hidden by Jira permissions.
             return "No ticket found"
+        except ValueError as exc:
+            # Older Jira service paths may still raise ValueError for 403/404.
+            if re.search(r"not found|not accessible|not visible|404|403", str(exc), re.IGNORECASE):
+                return "No ticket found"
+            raise
+        except Exception as exc:
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code in {403, 404}:
+                return "No ticket found"
+            raise
 
         owner = str(ticket.get("employee_email") or "").strip().lower()
         if not employee_email or not owner or owner != employee_email.strip().lower():

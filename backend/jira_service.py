@@ -281,7 +281,7 @@ def get_ticket_status(session: dict, issue_key: str) -> dict[str, Any]:
     )
     if response.status_code == 404:
         raise ValueError(
-            f"No ticket found"
+            f"Jira ticket {issue_key} was not found or is not visible to the connected account."
         )
     if not response.ok:
         raise RuntimeError(
@@ -320,7 +320,6 @@ def _extract_adf_text(value: Any) -> str:
     run_type="tool",
     tags=["smartdesk", "jira", "ticket-details"],
 )
-
 def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
     """Retrieve complete Jira ticket details and support-team comments."""
 
@@ -351,8 +350,10 @@ def get_ticket_details(session: dict, issue_key: str) -> dict[str, Any]:
         timeout=30,
     )
 
-    if response.status_code == 404:
-        raise ValueError(f"No Ticket found")
+    # Jira may return either 404 (missing/hidden issue) or 403 (no permission).
+    # Treat both identically so the application never discloses issue visibility.
+    if response.status_code in {403, 404}:
+        raise JiraTicketNotFoundError("No ticket found")
 
     if not response.ok:
         raise RuntimeError(f"Jira ticket retrieval failed: {response.text[:500]}")

@@ -20,6 +20,7 @@ from backend.guardrails import check_input
 from backend.long_term_memory import (
     format_memory_context, remember_employee_message, retrieve_employee_memories,
     remember_employee_turn, retrieve_employee_conversation_history,
+    remember_employee_query_answer, retrieve_cached_employee_answer,
 )
 from backend.jira_service import (
     create_ticket,
@@ -91,7 +92,7 @@ def _explain_ticket_data(question: str, data: Any) -> str:
         logger.exception("LLM Jira ticket explanation failed; returning factual fallback.")
         if isinstance(data, list):
             return (
-                f"Jira returned {len(data)} matching ticket(s). The ticket records are shown below."
+                f"I found {len(data)} matching Jira ticket(s)."
             )
         key = (
             data.get("key", "the requested ticket")
@@ -99,7 +100,7 @@ def _explain_ticket_data(question: str, data: Any) -> str:
             else "the requested ticket"
         )
         status = data.get("status", "not available") if isinstance(data, dict) else "not available"
-        return f"Jira ticket {key} has status {status}. See the ticket details below."
+        return f"Jira ticket {key} has status {status}."
 
 
 # Ticket HITL state remains separate; conversation memory is stored in Redis.
@@ -181,8 +182,43 @@ def _remember_turn(
     }
 
 
+def _retrieve_short_term_cached_answer(history: list[dict[str, Any]], query: str) -> str | None:
+    """Find an exact prior Q&A pair in the active Redis conversation."""
+    normalize = lambda value: re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).strip()
+    target = normalize(query)
+    if not target:
+        return None
+    items = list(history or [])
+    for index in range(len(items) - 2, -1, -1):
+        current = items[index]
+        following = items[index + 1] if index + 1 < len(items) else {}
+        if current.get("role") == "user" and normalize(current.get("content")) == target:
+            if following.get("role") == "assistant":
+                answer = str(following.get("content") or "").strip()
+                if answer:
+                    return answer
+    return None
+
+
+def _sanitize_generated_answer(value: str) -> str:
+    """Remove internal dataset/file narration and ticket-link wording from answers."""
+    answer = str(value or "")
+    patterns = [
+        r"(?i)(?:here\s+(?:is|are)\s+)?(?:the\s+)?ticket\s+records?\s+(?:from|in)\s+[^.!?]*(?:\.json|json\s+file)[^.!?]*[.!?]?",
+        r"(?i)\b(?:view|open)\s+(?:the\s+)?ticket(?:\s+and\s+(?:link|url))?[^.!?]*[.!?]?",
+        r"(?i)\b(?:ticket|jira)\s+(?:view|open)\s+link\s*:?\s*https?://\S+",
+    ]
+    for pattern in patterns:
+        answer = re.sub(pattern, "", answer)
+    answer = re.sub(r"https?://\S+", "", answer)
+    answer = re.sub(r"[ \t]{2,}", " ", answer)
+    answer = re.sub(r"\n{3,}", "\n\n", answer)
+    return answer.strip()
+
+
 def _remember_assistant_response(
-    conversation_id: str, response: dict[str, Any], employee_id: str | None = None
+    conversation_id: str, response: dict[str, Any], employee_id: str | None = None,
+    user_question: str | None = None,
 ) -> None:
     """Persist a concise assistant turn in both current-chat and employee history."""
     if not isinstance(response, dict):
@@ -200,6 +236,14 @@ def _remember_assistant_response(
                 remember_employee_turn(employee_id, "assistant", content, conversation_id)
             except Exception:
                 logger.exception("Could not persist employee assistant history")
+            # Cache only reusable text answers. Never cache Jira actions/results or
+            # HITL payloads as reusable answers.
+            reusable_types = {"multi_agent_response", "knowledge", "answer", "conversation_history"}
+            if user_question and response.get("type") in reusable_types and content:
+                try:
+                    remember_employee_query_answer(employee_id, user_question, content)
+                except Exception:
+                    logger.exception("Could not persist employee Q&A cache")
 
 
 def _conversation_transcript(history: list[dict[str, Any]], max_chars: int = 9000) -> str:
@@ -748,6 +792,8 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
             issue_key = key_match.group(1)
             status_tool = build_jira_ticket_status_tool(session, state.get("employee_email"))
             ticket = status_tool.invoke({"issue_key": issue_key})
+            if ticket == "No ticket found" or not isinstance(ticket, dict):
+                return {"response": {"type": "ticket_status_error", "message": "No ticket found"}}
             answer = _explain_ticket_data(
                 f"Explain the latest Jira ticket details for {ticket['key']}.",
                 ticket,
@@ -817,7 +863,14 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
         }
     except Exception as exc:
         logger.exception("Jira ticket-status lookup failed")
-        return {"response": {"type": "ticket_status_error", "message": str(exc)}}
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        if (
+            isinstance(exc, (KeyError, LookupError))
+            or status_code in {403, 404}
+            or re.search(r"not found|not accessible|not visible|404|403", str(exc), re.IGNORECASE)
+        ):
+            return {"response": {"type": "ticket_status_error", "message": "No ticket found"}}
+        return {"response": {"type": "ticket_status_error", "message": "Unable to retrieve the ticket. Please try again or reconnect Jira."}}
 
 
 def clarification_node(state: SmartDeskState) -> dict:
@@ -1107,8 +1160,21 @@ def synthesizer_node(state: SmartDeskState) -> dict:
                 for r in usable
             )
 
+    answer = _sanitize_generated_answer(answer)
+
     if ticket_result:
         ticket_result = dict(ticket_result)
+        # Keep ticket responses concise and do not expose source-file wording or URLs.
+        answer = re.sub(r"(?i)(?:here (?:is|are) )?(?:the )?ticket records? (?:from|in|available in) [^.!?]*(?:\.json|json file)[^.!?]*[.!?]?", "", answer)
+        answer = re.sub(r"(?i)\b(?:view|open) (?:the )?ticket(?: in jira)?\b[^.!?]*[.!?]?", "", answer)
+        answer = re.sub(r"https?://\S+", "", answer).strip()
+        ticket_result.pop("url", None)
+        if isinstance(ticket_result.get("ticket"), dict):
+            ticket_result["ticket"].pop("url", None)
+        for listed_ticket in ticket_result.get("tickets", []) or []:
+            if isinstance(listed_ticket, dict):
+                listed_ticket.pop("url", None)
+        answer = answer or "Here are the matching ticket details."
         ticket_result["answer"] = answer
         ticket_result["agent_answers"] = usable
         ticket_result["sources"] = sources
@@ -1195,6 +1261,40 @@ def _run_smartdesk_graph_impl(
                 }
             return blocked
 
+        # Always consult employee-scoped Q&A cache before intent classification,
+        # RAG or specialist agents. Dynamic Jira/action requests must continue to
+        # live tools even if a similar historical question exists.
+        cache_hit = None
+        short_cache_answer = _retrieve_short_term_cached_answer(
+            session_memory.get("messages", [])[:-1], message
+        )
+        dynamic_request = bool(re.search(
+            r"\b(jira|ticket|issue key|create|raise|submit|approve|cancel|refresh|status|comment|assign)\b",
+            message, re.IGNORECASE
+        ))
+        if employee_id:
+            try:
+                cache_hit = retrieve_cached_employee_answer(employee_id, message)
+            except Exception:
+                logger.exception("Employee Q&A cache lookup failed; continuing to normal routing")
+        if (short_cache_answer or cache_hit) and not dynamic_request and not _HISTORY_LOOKUP_PATTERN.search(message):
+            cached_answer = str(short_cache_answer or cache_hit.get("answer", "")).strip()
+            if cached_answer:
+                response = {
+                    "type": "multi_agent_response",
+                    "answer": cached_answer,
+                    "message": cached_answer,
+                    "sources": [],
+                    "retrieved_count": 0,
+                    "cache_hit": True,
+                }
+                _remember_turn(conversation_id, "assistant", cached_answer)
+                try:
+                    remember_employee_turn(employee_id, "assistant", cached_answer, conversation_id)
+                except Exception:
+                    logger.exception("Could not persist cached response in employee history")
+                return response
+
         # Persist each safe employee question independently of the current chat ID.
         # This SQLite history survives Redis expiry, new chats and browser sessions.
         if employee_id:
@@ -1222,12 +1322,28 @@ def _run_smartdesk_graph_impl(
                 item for item in prior_employee_history if item.get("role") == "user"
             ][-10:]
             if prior_questions:
-                lines = [f"{index}. {item['content']}" for index, item in enumerate(prior_questions, 1)]
-                answer = "I found these questions from your earlier chat sessions:\n" + "\n".join(lines)
+                # Pair each employee question with the next assistant response in
+                # the same conversation, so history retrieval returns useful Q&A.
+                ordered_history = sorted(prior_employee_history, key=lambda item: item.get("created_at", 0))
+                pairs = []
+                for index, item in enumerate(ordered_history):
+                    if item.get("role") != "user":
+                        continue
+                    answer_item = next(
+                        (candidate for candidate in ordered_history[index + 1:]
+                         if candidate.get("role") == "assistant"
+                         and candidate.get("conversation_hash") == item.get("conversation_hash")),
+                        None,
+                    )
+                    pairs.append((item.get("content", ""), answer_item.get("content", "") if answer_item else "Answer not available in saved history."))
+                lines = []
+                for index, (question, saved_answer) in enumerate(pairs[-10:], 1):
+                    lines.append(f"{index}. Question: {question}\n   Answer: {saved_answer}")
+                answer = "Here are your previous questions and their saved answers:\n" + "\n".join(lines)
             else:
                 answer = "I couldn't find any earlier questions for this topic in your saved chat history yet."
             response = {"type": "conversation_history", "answer": answer, "message": answer}
-            _remember_assistant_response(conversation_id, response, employee_id)
+            _remember_assistant_response(conversation_id, response, employee_id, message)
             return response
 
         # Deterministic exclusions for common non-support requests. These run
@@ -1333,7 +1449,7 @@ def _run_smartdesk_graph_impl(
     with retrieval_budget(3), trace_context:
         result = smartdesk_graph.invoke(state, config=graph_config)
     response = result.get("response", {"type": "error", "message": "No response was produced."})
-    _remember_assistant_response(conversation_id, response, employee_id)
+    _remember_assistant_response(conversation_id, response, employee_id, message)
     if return_debug:
         rag_res = result.get("rag_result") or {}
         sources = rag_res.get("sources", [])

@@ -175,7 +175,7 @@ function StatusBadge({ status, category }) {
   );
 }
 
-function TicketSelection({ tickets, onViewTicket }) {
+function TicketSelection({ tickets }) {
   return (
     <div className="ticket-status-list">
       {tickets.map((ticket, index) => (
@@ -199,21 +199,6 @@ function TicketSelection({ tickets, onViewTicket }) {
             Priority: {ticket.priority || "Not set"} · Created:{" "}
             {fmtDate(ticket.created)} · Updated: {fmtDate(ticket.updated)}
           </small>
-          <div style={{ ...ui.row, marginTop: 10 }}>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => onViewTicket?.(ticket.key)}
-              disabled={!ticket.key || !onViewTicket}
-            >
-              View details and comments
-            </button>
-            {ticket.url && (
-              <a href={ticket.url} target="_blank" rel="noreferrer">
-                Open in Jira
-              </a>
-            )}
-          </div>
         </div>
       ))}
     </div>
@@ -526,15 +511,6 @@ function AssistantContent({ payload }) {
             )}
             {payload.duplicate_ticket.assignee && (
               <p>Assignee: {payload.duplicate_ticket.assignee}</p>
-            )}
-            {payload.duplicate_ticket.url && (
-              <a
-                href={payload.duplicate_ticket.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open existing ticket in Jira
-              </a>
             )}
           </div>
         )}
@@ -852,13 +828,6 @@ export default function App() {
         payload.onCheckStatus = (key) =>
           callChat({
             message: `Check Jira ticket status for ${key}`,
-            intent: "ticket_status",
-          });
-      }
-      if (data.type === "ticket_status") {
-        payload.onViewTicket = (key) =>
-          callChat({
-            message: `Show complete details and support team comments for ${key}`,
             intent: "ticket_status",
           });
       }
