@@ -466,42 +466,6 @@ textarea {
   line-height: 1.5;
   margin-top: 12px;
 }
-.sources {
-  margin-top: 14px;
-  border-top: 1px solid #f2f4f7;
-  padding-top: 10px;
-}
-.sources summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  color: #475467;
-  font-size: 11px;
-  font-weight: 600;
-}
-.source-list {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
-}
-.source-item {
-  background: #f9fafb;
-  border: 1px solid #eaecf0;
-  border-radius: 7px;
-  padding: 10px;
-}
-.source-item strong {
-  font-size: 11px;
-  color: #344054;
-}
-.source-item p {
-  font-size: 10px;
-  line-height: 1.5;
-  color: #667085;
-  margin: 5px 0;
-}
-.source-item small,
 .retrieval-meta {
   font-size: 10px;
   color: #98a2b3;

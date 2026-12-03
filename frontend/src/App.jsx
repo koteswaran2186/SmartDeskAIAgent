@@ -2,13 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bot,
-  CheckCircle2,
   CircleAlert,
-  Clock3,
-  Database,
   FileText,
-  MessageSquare,
-  Plus,
   Send,
   ShieldCheck,
   Ticket,
@@ -17,88 +12,23 @@ import {
   WifiOff,
 } from "lucide-react";
 
-const INTENTS = [
-  {
-    value: "knowledge",
-    label: "Knowledge base",
-    hint: "Ask HR / IT / payroll / onboarding questions",
-  },
-  {
-    value: "create_ticket",
-    label: "Create ticket",
-    hint: "Prepare a Jira ticket preview",
-  },
-  {
-    value: "ticket_status",
-    label: "Ticket search / status",
-    hint: "Search by issue description, Jira key, or employee email",
-  },
-  {
-    value: "other",
-    label: "Other / clarification",
-    hint: "Test the clarification route",
-  },
-];
-
 const newConversationId = () =>
   globalThis.crypto?.randomUUID?.() ||
   `sd-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 function readResponse(payload) {
-  if (typeof payload === "string") return payload;
-  return (
-    payload?.answer ||
+  const response =
+    typeof payload === "string"
+      ? payload
+      : payload?.answer ||
     payload?.message ||
     payload?.detail ||
     payload?.response?.answer ||
-    JSON.stringify(payload, null, 2)
-  );
-}
+        JSON.stringify(payload, null, 2);
 
-function SourceList({ sources }) {
-  if (!Array.isArray(sources) || sources.length === 0) return null;
-  return (
-    <details className="sources">
-      <summary>Retrieved knowledge sources ({sources.length})</summary>
-      <div className="source-list">
-        {sources.map((source, index) => {
-          const title =
-            source.source ||
-            source.file_name ||
-            source.id ||
-            `Source ${index + 1}`;
-          const excerpt =
-            source.excerpt ||
-            source.content ||
-            source.text ||
-            source.page_content;
-          return (
-            <div className="source-item" key={`${title}-${index}`}>
-              <strong>{title}</strong>
-              {excerpt && (
-                <p>
-                  {String(excerpt).slice(0, 420)}
-                  {String(excerpt).length > 420 ? "…" : ""}
-                </p>
-              )}
-              {(source.hybrid_score !== undefined ||
-                source.bm25_score !== undefined) && (
-                <small>
-                  Hybrid: {Number(source.hybrid_score || 0).toFixed(4)}
-                  {source.dense_score !== undefined
-                    ? ` · Dense: ${Number(source.dense_score).toFixed(3)}`
-                    : ""}
-                  {source.bm25_score !== undefined
-                    ? ` · BM25: ${Number(source.bm25_score).toFixed(3)}`
-                    : ""}
-                </small>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </details>
-  );
+  // Keep source metadata in the API for RAG/debugging, but do not expose
+  // internal document names and source IDs in the employee-facing answer.
+  return String(response).replace(/\s*\[Source:\s*[^\]]+\]/gi, "").trim();
 }
 
 const fmtDate = (value) =>
@@ -342,7 +272,6 @@ function AssistantContent({ payload }) {
             retrieved knowledge
           </small>
         )}
-      <SourceList sources={payload?.sources} />
       {payload?.retrieved_count !== undefined && (
         <small className="retrieval-meta">
           Retrieved {payload.retrieved_count} knowledge chunk(s)
