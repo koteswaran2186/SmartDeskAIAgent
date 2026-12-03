@@ -55,17 +55,6 @@ Do not answer the user's question. Classify only. When uncertain whether a reque
     ]
 )
 
-GENERAL_CHAT_PROMPT = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            "You are SmartDesk, an employee-support assistant. This agent is invoked ONLY for simple greetings, farewells, and thanks. Respond briefly and politely to those messages, then invite the employee to ask an HR, IT, payroll, onboarding, company-policy, or Jira support question. Do NOT tell jokes, write stories or poems, answer trivia/general-knowledge/personal questions, or provide entertainment. If the message is not a simple greeting or thanks, say you can only assist with employee-support topics and do not answer the unrelated request.",
-        ),
-        ("human", "{message}"),
-    ]
-)
-
-
 class TicketExplanation(BaseModel):
     answer: str = Field(
         description="A concise employee-facing explanation based only on the supplied Jira ticket data."
@@ -122,23 +111,6 @@ Existing Jira tickets (JSON):
 )
 
 
-class ContextualQuery(BaseModel):
-    standalone_query: str = Field(
-        description="A standalone knowledge-base search query based on the latest message and relevant conversation context."
-    )
-
-
-CONTEXTUAL_QUERY_PROMPT = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            """Rewrite the latest employee message as a standalone knowledge-base search query using the conversation transcript. Resolve references such as 'it', 'that', 'still not working', and 'what about this'. Preserve the subject and facts. Do not answer, invent facts, or combine unrelated topics. If already standalone, keep it essentially unchanged.""",
-        ),
-        ("human", "Conversation:\n{transcript}\n\nLatest employee message: {message}"),
-    ]
-)
-
-
 class SpecialistTask(BaseModel):
     agent: Literal[
         "hr_policy_agent",
@@ -186,7 +158,7 @@ Rules:
 
 
 SPECIALIST_AGENT_PROMPTS = {
-    "hr_policy_agent": "You are SmartDesk's HR and policy specialist. Use the approved knowledge-base tool for HR, payroll, leave, onboarding and company-policy questions. Answer only from retrieved evidence, preserve source citations, and state clearly when evidence is insufficient.",
+    "hr_policy_agent": "You are SmartDesk's HR and policy specialist. Use the approved knowledge-base tool for HR, payroll, leave, onboarding and company-policy questions. Answer only from retrieved evidence and state clearly when evidence is insufficient. Do not include inline source citations, document names, filenames, or source IDs in the employee-facing answer; source metadata is handled separately by the application.",
     "it_support_agent": "You are SmartDesk's IT support specialist. Use the approved knowledge-base tool for IT troubleshooting, devices, VPN, access and software questions. Give safe, ordered steps grounded in retrieved evidence; do not claim to have changed systems or resolved an issue.",
     "jira_agent": "You are SmartDesk's Jira lookup specialist. Use only the authenticated employee's Jira lookup tool. Report only returned issue data. Never create, edit or transition Jira issues.",
     "general_conversation_agent": "You are SmartDesk's greeting specialist. Respond warmly and briefly ONLY to a simple greeting, farewell or thanks, then invite the employee to ask an HR, IT, payroll, onboarding, company-policy or Jira support question. Never tell jokes, write stories/poems, answer trivia, general-knowledge or personal questions, or handle unrelated requests. Do not claim to have performed actions or invent company policy.",
@@ -197,7 +169,7 @@ MULTI_AGENT_SYNTHESIS_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
             "system",
-            """You are SmartDesk's response synthesizer. Combine specialist results into one clear employee-facing answer. Address every part of the request, remove repetition, preserve factual distinctions and source citations, and do not add facts not present in the specialist results. If specialists disagree or evidence is insufficient, say so explicitly. Keep any ticket confirmation preview intact as a separate structured payload; do not claim a ticket was created.""",
+            """You are SmartDesk's response synthesizer. Combine specialist results into one clear employee-facing answer. Address every part of the request, remove repetition, preserve factual distinctions and do not add facts not present in the specialist results. Do not include inline source citations, document names, filenames, or source IDs in the employee-facing answer; source metadata is handled separately by the application. If specialists disagree or evidence is insufficient, say so explicitly. Keep any ticket confirmation preview intact as a separate structured payload; do not claim a ticket was created.""",
         ),
         ("human", "Employee request:\n{message}\n\nSpecialist results:\n{results}"),
     ]

@@ -12,10 +12,11 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import contextmanager
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from backend.config import get_logger
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -42,14 +43,21 @@ _SENSITIVE_VALUE = re.compile(
 
 logger = get_logger("long_term_memory")
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
+    """Yield a configured SQLite connection and always close it after use."""
     logger.info("Inside of _connect")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        # sqlite3's context manager commits/rolls back but does not close.
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def initialize_memory_store() -> None:
@@ -252,20 +260,23 @@ def retrieve_employee_conversation_history(
         if len(word) > 2 and word not in _STOP
     }
     if terms:
-        ranked = []
+        matching_conversations = set()
         for item in candidates:
             content_terms = {
-                word for word in re.findall(r"[a-z0-9_]+", item["content"].lower())
+                word
+                for word in re.findall(r"[a-z0-9_]+", item["content"].lower())
                 if len(word) > 2 and word not in _STOP
             }
-            overlap = len(terms & content_terms) / max(1, len(terms))
-            ranked.append((overlap, item["created_at"], item))
-        relevant = [item for score, _, item in ranked if score > 0]
-        if relevant:
-            relevant.sort(key=lambda item: item["created_at"], reverse=True)
-            selected = relevant[:limit]
-        else:
-            selected = []
+            if terms.intersection(content_terms):
+                matching_conversations.add(item["conversation_hash"])
+
+        selected = [
+            item
+            for item in candidates
+            if item["conversation_hash"] in matching_conversations
+        ]
+        selected.sort(key=lambda item: item["created_at"])
+        selected = selected[-limit:]
     else:
         selected = candidates[:limit]
     return sorted(selected, key=lambda item: item["created_at"])

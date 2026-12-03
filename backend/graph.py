@@ -29,7 +29,6 @@ from backend.jira_service import (
     search_tickets_by_query,
 )
 from backend.prompts import (
-    CONTEXTUAL_QUERY_PROMPT,
     DUPLICATE_CHECK_PROMPT,
     MULTI_AGENT_ROUTER_PROMPT,
     MULTI_AGENT_SYNTHESIS_PROMPT,
@@ -37,14 +36,13 @@ from backend.prompts import (
     SPECIALIST_AGENT_PROMPTS,
     TICKET_EXPLANATION_PROMPT,
     TICKET_PROMPT,
-    ContextualQuery,
     DuplicateTicketDecision,
     MultiAgentRoutingDecision,
     QueryIntentDecision,
     TicketDraft,
     TicketExplanation,
 )
-from backend.rag import ask_knowledge_base, retrieval_budget
+from backend.rag import retrieval_budget
 from backend.retry import retry_call
 from backend.session_store import (
     _clear_pending_ticket,
@@ -117,19 +115,6 @@ _HISTORY_LOOKUP_PATTERN = re.compile(
     r"my\s+question\s+history|what\s+did\s+i\s+ask\s+(?:earlier|before|just\s+now))\b",
     re.IGNORECASE,
 )
-
-
-def _get_session_memory(conversation_id: str) -> dict[str, Any]:
-    """Load conversation memory from Redis."""
-    memory = session_store.get(conversation_id) or {}
-    logger.info("Inside of get_session_memory")
-    return {
-        "employee_email": memory.get("employee_email"),
-        "messages": memory.get("messages", []),
-        "last_ticket_key": memory.get("last_ticket_key"),
-        "active_issue_context": memory.get("active_issue_context", ""),
-        "updated_at": memory.get("updated_at", time.time()),
-    }
 
 
 def _remember_turn(
@@ -619,76 +604,6 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
                 "error": error_text[:500],
             }
         }
-
-
-contextual_query_chain = CONTEXTUAL_QUERY_PROMPT | llm.with_structured_output(ContextualQuery, method="function_calling")
-
-
-def knowledgeBase_agent(state: SmartDeskState) -> dict:
-    """Answer from RAG, resolving follow-up references from the full recent dialogue."""
-    message = state["message"]
-    history = state.get("conversation_history", [])
-    logger.info("Inside of knowledgeBase_agent")
-    retrieval_query = message
-    if len(history) > 1:
-        try:
-            rewritten = cast(
-                ContextualQuery,
-                retry_call(
-                    lambda: contextual_query_chain.invoke(
-                        {"transcript": _conversation_transcript(history), "message": message}
-                    ),
-                    name="Contextual query rewriting",
-                    attempts=2,
-                ),
-            )
-            if rewritten.standalone_query.strip():
-                retrieval_query = rewritten.standalone_query.strip()
-        except Exception:
-            logger.exception("Contextual query rewriting failed; using latest message")
-
-    try:
-        result = ask_knowledge_base(retrieval_query)
-        result["sources"] = result.get("sources", [])[:3]
-        result["retrieved_count"] = len(result["sources"])
-    except Exception as exc:
-        logger.exception("Knowledge-base request failed")
-        return {
-            "response": {
-                "type": "service_error",
-                "answer": "I couldn't complete the knowledge-base search because a service is temporarily unavailable. Please try again shortly.",
-                "message": "No Jira ticket has been created. Your request was not escalated because the knowledge service failed.",
-                "retryable": True,
-                "error": str(exc)[:300],
-            }
-        }
-    if result.get("escalate"):
-        response = {
-            "type": "knowledge_insufficient",
-            "answer": "I don't have enough information in the knowledge base. Would you like me to create a new Jira support ticket for this?",
-            "message": (
-                "Would you like me to create a new Jira support ticket for this "
-                "HR, IT, Policies, or Onboarding query?"
-            ),
-            "ticket_request_context": state.get("active_issue_context") or message,
-            "sources": result.get("sources", []),
-            "retrieved_count": result.get("retrieved_count", 0),
-            "retrieval_status": result.get("retrieval_status"),
-            "retrieval_strategy": result.get("retrieval_strategy"),
-        }
-    else:
-        response = {
-            "type": "knowledge_answer",
-            "answer": result["answer"],
-            "sources": result.get("sources", []),
-            "retrieved_count": result.get("retrieved_count", 0),
-            "retrieval_status": result.get("retrieval_status"),
-            "retrieval_strategy": result.get("retrieval_strategy"),
-            "generation_status": result.get("generation_status"),
-            "answer_generated_by": result.get("answer_generated_by"),
-            "answer_generation_method": result.get("answer_generation_method"),
-        }
-    return {"rag_result": result, "response": response}
 
 
 def explicit_ticket_agent(state: SmartDeskState) -> dict:

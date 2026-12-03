@@ -54,7 +54,7 @@ def _redacted_inputs(inputs: Any) -> dict[str, Any]:
     }:
         safe["intent"] = intent
     confirm = inputs.get("confirm_ticket")
-    if isinstance(confirm, bool) or confirm is None:
+    if isinstance(confirm, bool):
         safe["confirm_ticket"] = confirm
     if not safe:
         safe["payload"] = "[NO ALLOWLISTED INPUT FIELDS]"

@@ -17,7 +17,6 @@ from backend.long_term_memory import (
     initialize_memory_store, list_employee_memories, delete_employee_memory,
 )
 from backend.tracing import tracing_status
-from fastapi.middleware.cors import CORSMiddleware
 
 warnings.filterwarnings(
     "ignore",
@@ -199,7 +198,7 @@ def jira_callback(
         )
     if not code or not state:
         raise HTTPException(status_code=400, detail="Atlassian callback is missing code or state.")
-    sid, site = jira_auth.finish_login(code, state, request, str(employee.get("username", "")))
+    sid, _ = jira_auth.finish_login(code, state, request, str(employee.get("username", "")))
     response = RedirectResponse(f"{jira_auth.FRONTEND_URL}?jira=connected")
     response.set_cookie(
         jira_auth.COOKIE_NAME,

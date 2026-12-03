@@ -17,16 +17,6 @@ from backend.rag import ask_knowledge_base
 logger = get_logger("backend.tools")
 
 
-@tool
-def search_employee_knowledge(question: str) -> str:
-    """Search the approved HR, IT, payroll and onboarding knowledge base."""
-    logger.info("Inside of search_employee_knowledge")
-    result = ask_knowledge_base(question)
-    if result.get("escalate"):
-        return result.get("answer", "I don't have enough information.")
-    return result.get("answer", "")
-
-
 def build_jira_ticket_status_tool(session: dict, employee_email: str | None = None):
     """Build a Jira status/details tool bound to the authenticated user session.
 
