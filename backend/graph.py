@@ -1015,11 +1015,18 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
         if prior_dialogue else ""
     )
     if not agent_tools:
-        result = llm.invoke([
-            SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name]),
-            HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{dialogue_context}"),
-        ])
-        return {"answer": str(result.content), "sources": []}
+        try:
+            result = retry_call(
+                lambda: llm.invoke([
+                    SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name]),
+                    HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{dialogue_context}"),
+                ]),
+                name=f"{agent_name} LLM response", attempts=3,
+            )
+            return {"answer": str(result.content or ""), "sources": []}
+        except Exception:
+            logger.exception("Specialist LLM unavailable: %s", agent_name)
+            return {"answer": "I'm temporarily unable to generate a response because the AI service is unavailable. Please try again shortly.", "sources": [], "error": "llm_unavailable"}
 
     model = llm.bind_tools(agent_tools)
     messages = [
@@ -1030,7 +1037,14 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
     collected_sources: list[dict[str, Any]] = []
     last_content = ""
     for _ in range(4):
-        ai_message = model.invoke(messages)
+        try:
+            ai_message = retry_call(
+                lambda: model.invoke(messages),
+                name=f"{agent_name} tool-planning LLM call", attempts=3,
+            )
+        except Exception:
+            logger.exception("Specialist tool-planning LLM unavailable: %s", agent_name)
+            return {"answer": "I'm temporarily unable to process this request because the AI service is unavailable. Please try again shortly.", "sources": collected_sources, "error": "llm_unavailable"}
         messages.append(ai_message)
         calls = getattr(ai_message, "tool_calls", []) or []
         if not calls:
@@ -1059,8 +1073,15 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
     if not last_content:
         # One final model pass after the bounded tool loop; no further tool execution.
         messages.append(SystemMessage(content="Provide the best evidence-based answer from the tool results already received. Do not request more tools."))
-        final = llm.invoke(messages)
-        last_content = str(final.content or "")
+        try:
+            final = retry_call(
+                lambda: llm.invoke(messages),
+                name=f"{agent_name} final LLM response", attempts=3,
+            )
+            last_content = str(final.content or "")
+        except Exception:
+            logger.exception("Specialist final LLM response unavailable: %s", agent_name)
+            last_content = "I'm temporarily unable to generate a response because the AI service is unavailable. Please try again shortly."
     return {"answer": last_content, "sources": collected_sources}
 
 

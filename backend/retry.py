@@ -63,3 +63,22 @@ def retry_call(
                 pass
             time.sleep(delay)
     raise RuntimeError(f"{name} failed after retries")
+
+
+def invoke_llm_with_fallback(
+    operation: Callable[[], T],
+    *,
+    name: str,
+    fallback: T,
+    attempts: int = 3,
+) -> T:
+    """Retry transient LLM failures, then return a safe caller-defined fallback.
+
+    Use only for read-only model inference. Never wrap Jira create/submit actions
+    because retrying a non-idempotent action can create duplicate tickets.
+    """
+    try:
+        return retry_call(operation, name=name, attempts=attempts)
+    except Exception:
+        logger.exception("%s failed; using configured safe fallback", name)
+        return fallback

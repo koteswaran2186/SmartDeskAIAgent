@@ -386,8 +386,17 @@ def ask_knowledge_base(question: str) -> dict:
             ),
         )
     except Exception:
-        logger.exception("Grounded answer generation failed.")
-        raise
+        logger.exception("Grounded answer generation failed; returning safe fallback.")
+        return {
+            "answer": "I found potentially relevant knowledge-base information, but the AI service is temporarily unavailable to generate a reliable answer. Please try again shortly or contact the support team.",
+            "escalate": True,
+            "sources": sources,
+            "retrieved_count": len(matches),
+            "retrieval_status": "generation_failed",
+            "retrieval_strategy": "hybrid_bm25_dense_rrf",
+            "generation_status": "failed_after_retry",
+            "answer_generated_by": None,
+        }
 
     answer = generated.answer.strip() if generated.sufficient_context else ""
     sufficient = bool(generated.sufficient_context and answer)
