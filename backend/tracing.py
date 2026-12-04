@@ -34,6 +34,7 @@ _LONG_TOKEN_RE = re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{20,}|[A-Fa-f0-9]{32,})\b")
 
 
 def _safe_text(value: Any, limit: int = 500) -> str:
+    """ Internal helper that supports the safe text operation. """
     logger.info("Inside of _safe_text")
     text = str(value or "")
     text = _EMAIL_RE.sub("[EMAIL]", text)
@@ -86,6 +87,7 @@ def traceable(
     logger.info("Inside of traceable")
     if not LANGSMITH_SDK_AVAILABLE:
         def no_op_decorator(function: Callable) -> Callable:
+            """ Implement the no op decorator operation used by this module. """
             return function
         return no_op_decorator
 
@@ -99,6 +101,7 @@ def traceable(
 
 
 def tracing_status() -> dict[str, Any]:
+    """ Report whether tracing is configured and enabled for this process. """
     enabled = os.getenv("LANGSMITH_TRACING", "false").strip().lower() in {
         "1", "true", "yes", "on"
     }

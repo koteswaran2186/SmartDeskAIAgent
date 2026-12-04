@@ -12,10 +12,12 @@ import {
   WifiOff,
 } from "lucide-react";
 
+/** Create a unique identifier for a new chat conversation. */
 const newConversationId = () =>
   globalThis.crypto?.randomUUID?.() ||
   `sd-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+/** Implement the readResponse operation used by this module. */
 function readResponse(payload) {
   const response =
     typeof payload === "string"
@@ -31,6 +33,7 @@ function readResponse(payload) {
   return String(response).replace(/\s*\[Source:\s*[^\]]+\]/gi, "").trim();
 }
 
+/** Format a timestamp for display in the employee interface. */
 const fmtDate = (value) =>
   value ? new Date(value).toLocaleString() : "Not available";
 
@@ -58,6 +61,7 @@ const ui = {
   },
 };
 
+/** Implement the getStatusLabel operation used by this module. */
 function getStatusLabel(status, category) {
   const raw = String(status || "").trim();
   const normalized = raw.toLowerCase().replace(/[ _]+/g, "-");
@@ -79,6 +83,7 @@ function getStatusLabel(status, category) {
   return raw || "Unknown";
 }
 
+/** Implement the statusColors operation used by this module. */
 function statusColors(category, status) {
   const label = getStatusLabel(status, category);
   if (label === "Done")
@@ -88,6 +93,7 @@ function statusColors(category, status) {
   return { background: "rgba(128,128,128,.22)", color: "inherit" };
 }
 
+/** Implement the StatusBadge operation used by this module. */
 function StatusBadge({ status, category }) {
   return (
     <span
@@ -105,6 +111,7 @@ function StatusBadge({ status, category }) {
   );
 }
 
+/** Implement the TicketSelection operation used by this module. */
 function TicketSelection({ tickets }) {
   return (
     <div className="ticket-status-list">
@@ -135,6 +142,7 @@ function TicketSelection({ tickets }) {
   );
 }
 
+/** Implement the TicketDetails operation used by this module. */
 function TicketDetails({ ticket }) {
   const comments = ticket.comments || [];
   return (
@@ -211,6 +219,7 @@ function TicketDetails({ ticket }) {
   );
 }
 
+/** Implement the AssistantContent operation used by this module. */
 function AssistantContent({ payload }) {
   const [ticketSummary, setTicketSummary] = useState(
     payload?.ticket_preview?.summary || "",
@@ -231,7 +240,9 @@ function AssistantContent({ payload }) {
     (payload?.ticket_preview?.labels || []).join(", "),
   );
   const [fieldErrors, setFieldErrors] = useState(payload?.field_errors || {});
+/** Implement the type operation used by this module. */
   const type = payload?.type || "assistant";
+/** Implement the updateRequiredField operation used by this module. */
   const updateRequiredField = (field, setter) => (value) => {
     setter(value);
     setFieldErrors((current) => {
@@ -473,6 +484,7 @@ function AssistantContent({ payload }) {
   );
 }
 
+/** Implement the EmployeeLogin operation used by this module. */
 function EmployeeLogin({ onAuthenticated }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -534,6 +546,7 @@ function EmployeeLogin({ onAuthenticated }) {
   );
 }
 
+/** Implement the App operation used by this module. */
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [employee, setEmployee] = useState(null);
@@ -626,6 +639,7 @@ export default function App() {
     const message = input.trim();
     if (!message || busy) return;
 
+/** Implement the userMessage operation used by this module. */
     const userMessage = { role: "user", text: message, intent };
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
@@ -715,6 +729,7 @@ export default function App() {
             data?.message ||
             "The request could not be completed.",
         );
+/** Implement the payload operation used by this module. */
       const payload = { ...data };
       if (data.type === "ticket_confirmation") {
         payload.onConfirm = (fields) =>
@@ -773,6 +788,7 @@ export default function App() {
         // Remove every stale preview card so the employee sees only the
         // connection prompt and must submit a fresh request after OAuth.
         if (data.type === "jira_not_connected") {
+/** Implement the withoutTicketPreviews operation used by this module. */
           const withoutTicketPreviews = prev.filter(
             (item) =>
               !(
@@ -791,7 +807,9 @@ export default function App() {
             "ticket_cancelled",
           ].includes(data.type)
         ) {
+/** Implement the next operation used by this module. */
           const next = [...prev];
+/** Implement the reviewIndex operation used by this module. */
           const reviewIndex = next.findLastIndex(
             (item) =>
               item.role === "assistant" &&

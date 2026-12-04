@@ -36,6 +36,7 @@ LOGIN_FAILURE_WINDOW_SECONDS = int(os.getenv("SMARTDESK_LOGIN_FAILURE_WINDOW_SEC
 logger = get_logger("employee_auth")
 
 def hash_password(password: str, *, salt: bytes | None = None, iterations: int = HASH_ITERATIONS) -> str:
+    """ Implement the hash password operation used by this module. """
     logger.info("Inside of hash_password")
     if len(password) < 10:
         raise ValueError("Employee passwords must be at least 10 characters long.")
@@ -49,6 +50,7 @@ def hash_password(password: str, *, salt: bytes | None = None, iterations: int =
 
 
 def verify_password(password: str, encoded: str) -> bool:
+    """ Implement the verify password operation used by this module. """
     logger.info("Inside of verify_password")
     try:
         algorithm, iterations, salt_text, digest_text = encoded.split("$", 3)
@@ -63,6 +65,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
 
 def _employee_records() -> dict[str, dict[str, Any]]:
+    """ Internal helper that supports the employee records operation. """
     logger.info("Inside of _employee_records")
     raw = os.getenv("SMARTDESK_EMPLOYEE_USERS_JSON", "").strip()
     if not raw:
@@ -92,23 +95,27 @@ def _employee_records() -> dict[str, dict[str, Any]]:
 
 
 def _session_key(token: str) -> str:
+    """ Internal helper that supports the session key operation. """
     logger.info("Inside of _session_key")
     return SESSION_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def _failure_key(username: str) -> str:
+    """ Internal helper that supports the failure key operation. """
     logger.info("Inside of _failure_key")
     safe_id = hashlib.sha256(username.strip().casefold().encode("utf-8")).hexdigest()
     return "smartdesk:employee:login_failures:" + safe_id
 
 
 def login_is_rate_limited(username: str) -> bool:
+    """ Implement the login is rate limited operation used by this module. """
     logger.info("Inside of login_is_rate_limited")
     count = int(session_store.client.get(_failure_key(username)) or 0)
     return count >= LOGIN_FAILURE_LIMIT
 
 
 def record_login_failure(username: str) -> None:
+    """ Implement the record login failure operation used by this module. """
     logger.info("Inside of record_login_failure")
     key = _failure_key(username)
     count = session_store.client.incr(key)
@@ -117,11 +124,13 @@ def record_login_failure(username: str) -> None:
 
 
 def clear_login_failures(username: str) -> None:
+    """ Implement the clear login failures operation used by this module. """
     logger.info("Inside of clear_login_failures")
     session_store.client.delete(_failure_key(username))
 
 
 def authenticate(username: str, password: str) -> dict[str, Any] | None:
+    """ Validate the supplied employee credentials and return the matching employee record when authentication succeeds. """
     logger.info("Inside of authenticate")
     user = _employee_records().get(username.strip().casefold())
     if not user or not verify_password(password, user["password_hash"]):
@@ -132,6 +141,7 @@ def authenticate(username: str, password: str) -> dict[str, Any] | None:
 
 
 def create_session(user: dict[str, Any]) -> str:
+    """ Create and persist an authenticated employee session. """
     logger.info("Inside of create_session")
     token = secrets.token_urlsafe(48)
     session_store.client.set(
@@ -143,6 +153,7 @@ def create_session(user: dict[str, Any]) -> str:
 
 
 def get_employee(request: Request) -> dict[str, Any] | None:
+    """ Resolve the employee associated with the supplied session token. """
     logger.info("Inside of get_employee")
     token = request.cookies.get(COOKIE_NAME)
     if not token:
@@ -160,6 +171,7 @@ def get_employee(request: Request) -> dict[str, Any] | None:
 
 
 def require_employee(request: Request) -> dict[str, Any]:
+    """ Require a valid employee session for a protected request. """
     logger.info("Inside of require_employee")
     employee = get_employee(request)
     if not employee:
@@ -168,6 +180,7 @@ def require_employee(request: Request) -> dict[str, Any]:
 
 
 def set_session_cookie(response: Response, token: str) -> None:
+    """ Implement the set session cookie operation used by this module. """
     logger.info("Inside of set_session_cookie")
     response.set_cookie(
         COOKIE_NAME,
@@ -181,6 +194,7 @@ def set_session_cookie(response: Response, token: str) -> None:
 
 
 def clear_session(request: Request, response: Response) -> None:
+    """ Implement the clear session operation used by this module. """
     logger.info("Inside of clear_session")
     token = request.cookies.get(COOKIE_NAME)
     if token:

@@ -27,6 +27,7 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """ Implement the lifespan operation used by this module. """
     logger.info("Starting SmartDesk AI Agent FastAPI application.")
     try:
         initialize_memory_store()
@@ -65,11 +66,13 @@ app = FastAPI(
 
 
 class EmployeeLoginRequest(BaseModel):
+    """ Implement the EmployeeLoginRequest operation used by this module. """
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=1024)
 
 
 class ChatRequest(BaseModel):
+    """ Implement the ChatRequest operation used by this module. """
     conversation_id: str | None = None
     message: str = Field(min_length=1, max_length=10000)
     intent: Literal["knowledge", "create_ticket", "ticket_status", "other"] = "knowledge"
@@ -82,6 +85,7 @@ class ChatRequest(BaseModel):
 
 @app.get("/health")
 def health():
+    """ Expose the backend health endpoint and basic service availability information. """
     redis_ok = False
     try:
         redis_ok = session_store.ping()
@@ -109,6 +113,7 @@ def health():
 
 @app.get("/graph")
 def graph_definition():
+    """ Expose a readable representation of the compiled graph for diagnostics. """
     logger.info("Inside of graph_definition")
     return {
         "format": "mermaid",
@@ -129,6 +134,7 @@ def graph_definition():
 
 @app.post("/api/auth/login")
 def employee_login(payload: EmployeeLoginRequest, response: Response):
+    """ Authenticate an employee and establish the employee session cookie. """
     logger.info("Inside of employee_login")
     try:
         if employee_auth.login_is_rate_limited(payload.username):
@@ -150,6 +156,7 @@ def employee_login(payload: EmployeeLoginRequest, response: Response):
 
 @app.get("/api/auth/me")
 def employee_me(request: Request):
+    """ Return the identity associated with the current employee session. """
     logger.info("Inside of employee_me")
     user = employee_auth.require_employee(request)
     return {"authenticated": True, "employee": user}
@@ -157,6 +164,7 @@ def employee_me(request: Request):
 
 @app.post("/api/auth/logout")
 def employee_logout(request: Request, response: Response):
+    """ Invalidate the current employee session and clear its browser cookie. """
     logger.info("Inside of employee_logout")
     employee = employee_auth.require_employee(request)
     employee_auth.clear_session(request, response)
@@ -175,6 +183,7 @@ def employee_logout(request: Request, response: Response):
 
 @app.get("/api/jira/login")
 def jira_login(request: Request):
+    """ Start the employee-authorized Jira OAuth connection and redirect to Atlassian. """
     logger.info("Inside of jira_login")
     employee = employee_auth.require_employee(request)
     return jira_auth.start_login(request, str(employee.get("username", "")))
@@ -188,6 +197,7 @@ def jira_callback(
     error: str | None = None,
     error_description: str | None = None,
 ):
+    """ Handle the Atlassian OAuth redirect and complete Jira account connection. """
     logger.info("Inside of jira_callback")
     employee = employee_auth.require_employee(request)
     if error:
@@ -214,6 +224,7 @@ def jira_callback(
 
 @app.get("/api/jira/status")
 def jira_status(request: Request):
+    """ Report whether the current employee has a connected Jira session. """
     logger.info("Inside of jira_status")
     employee = employee_auth.require_employee(request)
     session = jira_auth.get_session(request, str(employee.get("username", "")))
@@ -226,6 +237,7 @@ def jira_status(request: Request):
 
 @app.post("/api/jira/logout")
 def jira_logout(request: Request, response: Response):
+    """ Disconnect the current employee’s Jira OAuth session. """
     logger.info("Inside of jira_logout")
     employee = employee_auth.require_employee(request)
     jira_auth.disconnect(request, str(employee.get("username", "")))
@@ -241,6 +253,7 @@ def jira_logout(request: Request, response: Response):
 
 @app.get("/api/memory")
 def get_employee_memory(request: Request):
+    """ Implement the get employee memory operation used by this module. """
     logger.info("Inside of get_employee_memory")
     employee = employee_auth.require_employee(request)
     employee_id = str(employee.get("employee_id") or employee.get("username") or "")
@@ -253,6 +266,7 @@ def get_employee_memory(request: Request):
 
 @app.delete("/api/memory/{memory_id}")
 def delete_employee_memory_item(memory_id: int, request: Request):
+    """ Implement the delete employee memory item operation used by this module. """
     logger.info("Inside of delete_employee_memory_item")
     employee = employee_auth.require_employee(request)
     employee_id = str(employee.get("employee_id") or employee.get("username") or "")
@@ -270,6 +284,7 @@ def delete_employee_memory_item(memory_id: int, request: Request):
 
 @app.delete("/api/memory")
 def clear_employee_memory(request: Request):
+    """ Implement the clear employee memory operation used by this module. """
     logger.info("Inside of clear_employee_memory")
     employee = employee_auth.require_employee(request)
     employee_id = str(employee.get("employee_id") or employee.get("username") or "")
@@ -283,6 +298,7 @@ def clear_employee_memory(request: Request):
 
 @app.post("/chat")
 def chat(request: ChatRequest, http_request: Request):
+    """ Accept an employee chat message, invoke the conversation workflow, and return its response payload. """
     logger.info("Inside of chat")
     employee = employee_auth.require_employee(http_request)
     client_conversation_id = request.conversation_id or str(uuid4())

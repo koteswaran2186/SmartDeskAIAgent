@@ -130,6 +130,7 @@ def _remember_turn(
     remembered_email = supplied_email or (email_match.group(0) if email_match else None)
     logger.info("Inside of _remember_turn")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
+        """ Write or update a serialized session/checkpoint value in Redis. """
         memory.setdefault("messages", [])
         memory.setdefault("employee_email", None)
         memory.setdefault("last_ticket_key", None)
@@ -232,6 +233,7 @@ def _remember_assistant_response(
 
 
 def _conversation_transcript(history: list[dict[str, Any]], max_chars: int = 9000) -> str:
+    """ Internal helper that supports the conversation transcript operation. """
     lines = []
     logger.info("Inside of _conversation_transcript")
     for item in history:
@@ -243,6 +245,7 @@ def _conversation_transcript(history: list[dict[str, Any]], max_chars: int = 900
 
 
 def _conversation_user_context(history: list[dict[str, Any]], latest_message: str) -> str:
+    """ Internal helper that supports the conversation user context operation. """
     turns = [
         str(x.get("content", "")).strip()
         for x in history
@@ -255,10 +258,12 @@ def _conversation_user_context(history: list[dict[str, Any]], latest_message: st
 
 
 def _remember_ticket_key(conversation_id: str, ticket_key: str | None) -> None:
+    """ Internal helper that supports the remember ticket key operation. """
     if not ticket_key:
         return
     logger.info("Inside of _remember_ticket_key")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
+        """ Write or update a serialized session/checkpoint value in Redis. """
         memory["last_ticket_key"] = ticket_key
         return memory
 
@@ -266,6 +271,7 @@ def _remember_ticket_key(conversation_id: str, ticket_key: str | None) -> None:
 
 
 class SmartDeskState(TypedDict, total=False):
+    """ Implement the SmartDeskState operation used by this module. """
     conversation_id: str
     message: str
     employee_email: str | None
@@ -286,6 +292,7 @@ class SmartDeskState(TypedDict, total=False):
 
 
 def _preview_payload(conversation_id: str, pending: dict) -> dict:
+    """ Create the employee-facing ticket preview structure used by the confirmation UI. """
     logger.info("Inside of _preview_payload")
     return {
         "type": "ticket_confirmation",
@@ -313,6 +320,7 @@ def _prepare_ticket(
     issue_context: str = "",
     employee_id: str | None = None,
 ) -> dict:
+    """ Build and validate the ticket preview payload from the collected employee issue details. """
     drafting_context = issue_context.strip() or message
     logger.info("Inside of _prepare_ticket")
     draft = cast(
@@ -356,6 +364,7 @@ def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
         return None
 
     def normalize(value: str) -> str:
+        """ Implement the normalize operation used by this module. """
         return re.sub(r"[^a-z0-9]+", " ", (value or "").casefold()).strip()
 
     proposed_summary = normalize(pending.get("summary", ""))
@@ -412,6 +421,7 @@ def _find_duplicate_ticket(session: dict, pending: dict) -> dict | None:
 
 
 def _confirmation_agent(state: SmartDeskState) -> dict:
+    """ Manage the human-confirmation step for a prepared Jira ticket before any ticket is created. """
     logger.info("Inside of _confirmation_agent")
     conversation_id = state["conversation_id"]
     completed_response = _get_completed_ticket(conversation_id)
@@ -491,6 +501,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
     already_creating = False
 
     def mark_creating(memory: dict[str, Any]) -> dict[str, Any]:
+        """ Implement the mark creating operation used by this module. """
         logger.info("Inside of mark_creating")
         nonlocal already_creating
         current = memory.get("pending_ticket")
@@ -580,6 +591,7 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
         logger.exception("Jira ticket creation failed for conversation %s", conversation_id)
 
         def clear_creating(memory: dict[str, Any]) -> dict[str, Any]:
+            """ Implement the clear creating operation used by this module. """
             current = memory.get("pending_ticket")
             if isinstance(current, dict):
                 current.pop("creating", None)
@@ -614,6 +626,7 @@ def explicit_ticket_agent(state: SmartDeskState) -> dict:
         # Do not create a preview that cannot be submitted. Ask the employee to
         # connect Jira first, then let them repeat the request.
         def update(memory: dict[str, Any]) -> dict[str, Any]:
+            """ Write or update a serialized session/checkpoint value in Redis. """
             memory.pop("pending_ticket", None)
             memory.pop("completed_ticket", None)
             return memory
@@ -789,6 +802,7 @@ def ticket_status_agent(state: SmartDeskState) -> dict:
 
 
 def clarification_node(state: SmartDeskState) -> dict:
+    """ Ask the employee for missing information needed to safely continue the selected workflow. """
     logger.info("Inside of clarification_node")
     return {
         "response": {
@@ -800,6 +814,7 @@ def clarification_node(state: SmartDeskState) -> dict:
 
 def route_by_intent(state: SmartDeskState) -> str:
     # A pending preview always resumes the existing confirmation workflow.
+    """ Select the next graph node from the intent stored in the current conversation state. """
     logger.info("Inside of route_by_intent")
     if (
         state.get("confirm_ticket") is not None
@@ -1001,18 +1016,21 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
 
 
 def hr_policy_agent(state: SmartDeskState) -> dict:
+    """ Handle HR-policy questions using the configured knowledge and specialist workflow. """
     logger.info("Specialist started: hr_policy_agent")
     result = _run_tool_agent("hr_policy_agent", state, [build_knowledge_agent_tool("HR, payroll, leave, onboarding and company policy")])
     return {"agent_results": [{"agent": "hr_policy_agent", "task": state.get("task_description", ""), **result}]}
 
 
 def it_support_agent(state: SmartDeskState) -> dict:
+    """ Handle IT-support questions using retrieved knowledge and the configured specialist workflow. """
     logger.info("Specialist started: it_support_agent")
     result = _run_tool_agent("it_support_agent", state, [build_knowledge_agent_tool("IT support, VPN, devices, software, access and troubleshooting")])
     return {"agent_results": [{"agent": "it_support_agent", "task": state.get("task_description", ""), **result}]}
 
 
 def jira_agent(state: SmartDeskState) -> dict:
+    """ Handle Jira-related requests using the available Jira tools and employee context. """
     logger.info("Specialist started: jira_agent; authenticated_session=%s", bool(state.get("jira_session")))
     session = state.get("jira_session")
     if not session:
@@ -1023,6 +1041,7 @@ def jira_agent(state: SmartDeskState) -> dict:
 
 
 def ticket_creation_agent(state: SmartDeskState) -> dict:
+    """ Prepare the Jira ticket workflow and ensure ticket creation is gated by the confirmation path. """
     logger.info("Specialist started: ticket_creation_agent; preview_only=true")
     # This calls the existing preview path only. Actual create_ticket remains behind
     # _confirmation_agent's server-side validation, duplicate check and Jira session.
@@ -1032,6 +1051,7 @@ def ticket_creation_agent(state: SmartDeskState) -> dict:
 
 
 def general_conversation_agent(state: SmartDeskState) -> dict:
+    """ Implement the general conversation agent operation used by this module. """
     logger.info("Specialist started: general_conversation_agent")
     result = _run_tool_agent("general_conversation_agent", state, [])
     return {"agent_results": [{"agent": "general_conversation_agent", "task": state.get("task_description", ""), **result}]}
@@ -1130,6 +1150,7 @@ def synthesizer_node(state: SmartDeskState) -> dict:
 
 
 def build_smartdesk_graph():
+    """ Construct the LangGraph workflow, connect its nodes and routing edges, and compile it with the configured checkpointing behavior. """
     graph = StateGraph(SmartDeskState)
     graph.add_node("orchestrator", orchestrator_node)
     graph.add_node("hr_policy_agent", hr_policy_agent)
@@ -1172,6 +1193,7 @@ def _run_smartdesk_graph_impl(
     return_debug: bool = False,
     employee_id: str | None = None,
 ) -> dict:
+    """ Execute the graph implementation, including state initialization, invocation, and response shaping. """
     message = (message or "").strip()
     logger.info("Inside of _run_smartdesk_graph_impl")
     if not conversation_id or not message:

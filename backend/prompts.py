@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class TicketDraft(BaseModel):
+    """ Implement the TicketDraft operation used by this module. """
     summary: str = Field(description="Concise one-line issue title, max about 120 characters")
     description: str = Field(
         description="Clear factual description of the employee's issue, preserving details from their message"
@@ -33,6 +34,7 @@ minor inconvenience (Low). Return only the requested structured fields.""",
 
 
 class QueryIntentDecision(BaseModel):
+    """ Implement the QueryIntentDecision operation used by this module. """
     intent: Literal["greeting", "knowledge", "create_ticket", "ticket_status", "other"] = Field(
         description="Classify as greeting, knowledge, create_ticket, ticket_status, or other."
     )
@@ -56,6 +58,7 @@ Do not answer the user's question. Classify only. When uncertain whether a reque
 )
 
 class TicketExplanation(BaseModel):
+    """ Implement the TicketExplanation operation used by this module. """
     answer: str = Field(
         description="A concise employee-facing explanation based only on the supplied Jira ticket data."
     )
@@ -79,6 +82,7 @@ Return only the requested answer.""",
 
 
 class DuplicateTicketDecision(BaseModel):
+    """ Implement the DuplicateTicketDecision operation used by this module. """
     is_duplicate: bool = Field(
         description="True only when an existing ticket reports the same underlying issue, not merely the same broad category."
     )
@@ -112,6 +116,7 @@ Existing Jira tickets (JSON):
 
 
 class SpecialistTask(BaseModel):
+    """ Implement the SpecialistTask operation used by this module. """
     agent: Literal[
         "hr_policy_agent",
         "it_support_agent",
@@ -123,6 +128,7 @@ class SpecialistTask(BaseModel):
 
 
 class MultiAgentRoutingDecision(BaseModel):
+    """ Implement the MultiAgentRoutingDecision operation used by this module. """
     tasks: list[SpecialistTask] = Field(
         default_factory=list,
         description="One or more specialist tasks. Use multiple agents for requests with independent parts.",

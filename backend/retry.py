@@ -16,6 +16,7 @@ _RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
 
 
 def is_transient_error(exc: BaseException) -> bool:
+    """ Determine whether an exception represents a transient failure that may be retried. """
     logger.info("Inside of is_transient_error")
     if isinstance(exc, (requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError)):
         return True

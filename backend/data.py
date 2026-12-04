@@ -32,6 +32,7 @@ vector_db = Chroma(
 
 
 def _safe_text(value: Any) -> str:
+    """ Internal helper that supports the safe text operation. """
     if value is None:
         return ""
     if isinstance(value, (dict, list)):
@@ -115,6 +116,7 @@ def _record_document(
     record_type: str = "question_answer",
     extra: dict[str, Any] | None = None,
 ) -> Document | None:
+    """ Internal helper that supports the record document operation. """
     question, answer = _safe_text(question), _safe_text(answer)
     if not question and not answer:
         return None
@@ -136,10 +138,12 @@ def _record_document(
 
 
 def create_documents(data: Any, source_name: str) -> tuple[list[Document], list[str]]:
+    """ Convert loaded source records into normalized LangChain documents with source metadata. """
     documents: list[Document] = []
     ids: list[str] = []
 
     def add(doc: Document | None, record_id: Any) -> None:
+        """ Implement the add operation used by this module. """
         if doc is None:
             return
         stable_id = f"{source_name}:{_safe_text(record_id) or len(ids)}"
@@ -252,6 +256,7 @@ def clear_all_records() -> int:
 
 
 def collection_count() -> int:
+    """ Return the number of records currently stored in the knowledge collection. """
     return int(vector_db._collection.count())
 
 

@@ -42,6 +42,7 @@ def _employee_email_field() -> str:
 
 
 def _employee_email_jql_field() -> str:
+    """ Internal helper that supports the employee email jql field operation. """
     field = _employee_email_field()
     logger.info("Inside of _employee_email_jql_field")
     return f"cf[{field.removeprefix('customfield_')}]"
@@ -51,6 +52,7 @@ def _jira_read_request(method: str, url: str, **kwargs):
     """Retry idempotent Jira reads/searches on transient failures only."""
 
     def send():
+        """ Implement the send operation used by this module. """
         response = requests.request(method, url, **kwargs)
         logger.info(f"Sending Jira ")
         if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
@@ -64,6 +66,7 @@ def _jira_read_request(method: str, url: str, **kwargs):
 
 
 def _jira_headers(session: dict) -> dict[str, str]:
+    """ Internal helper that supports the jira headers operation. """
     logger.info("Inside of _jira_headers")
     access_token = (session or {}).get("access_token")
     if not access_token:
@@ -76,6 +79,7 @@ def _jira_headers(session: dict) -> dict[str, str]:
 
 
 def _resolve_issue_type(session: dict, project: str) -> dict[str, str]:
+    """ Internal helper that supports the resolve issue type operation. """
     logger.info("Inside of _resolve_issue_type")
     """Resolve and validate the configured issue type against this project's create metadata."""
     configured_id = os.getenv("JIRA_ISSUE_TYPE_ID", "").strip()
@@ -141,6 +145,7 @@ def create_ticket(
     priority: str = "Medium",
     labels: list[str] | None = None,
 ) -> dict[str, Any]:
+    """ Create a Jira issue with the supplied summary, description, employee identity, priority, and configured project fields. """
     logger.info("Inside of create_ticket")
     if not session:
         raise PermissionError(
@@ -233,6 +238,7 @@ def create_ticket(
 
 
 def _format_issue(issue: dict[str, Any], site_url: str) -> dict[str, Any]:
+    """ Internal helper that supports the format issue operation. """
     fields = issue.get("fields", {}) or {}
     status = fields.get("status") or {}
     priority = fields.get("priority") or {}

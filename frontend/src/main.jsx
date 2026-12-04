@@ -1,3 +1,4 @@
+/** React application bootstrap that mounts the root App component and global styles. */
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App.jsx";

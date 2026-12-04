@@ -1,3 +1,5 @@
+"""LangChain tool factories that expose knowledge retrieval and Jira operations to graph agents."""
+
 from __future__ import annotations
 
 import json

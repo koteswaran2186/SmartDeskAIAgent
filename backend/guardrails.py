@@ -77,6 +77,7 @@ INJECTION_PROMPT = ChatPromptTemplate.from_messages(
 
 @lru_cache(maxsize=1)
 def _injection_chain():
+    """ Internal helper that supports the injection chain operation. """
     logger.info("Inside of _injection_chain")
     model_name = os.getenv("SMARTDESK_GUARDRAIL_MODEL", "gpt-4o-mini")
     classifier = ChatOpenAI(model=model_name, temperature=0)
@@ -84,6 +85,7 @@ def _injection_chain():
 
 
 def _enabled(name: str, default: bool = True) -> bool:
+    """ Internal helper that supports the enabled operation. """
     logger.info("Inside of _enabled")
     raw = os.getenv(name)
     if raw is None:

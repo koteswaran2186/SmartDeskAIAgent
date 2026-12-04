@@ -38,10 +38,12 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true" if os.getenv("APP_ENV", "devel
 
 
 def configured() -> bool:
+    """ Implement the configured operation used by this module. """
     return bool(CLIENT_ID and CLIENT_SECRET)
 
 
 def _fernet() -> Fernet:
+    """ Internal helper that supports the fernet operation. """
     key = os.getenv("JIRA_TOKEN_ENCRYPTION_KEY", "").strip()
     if not key:
         raise HTTPException(
@@ -58,11 +60,13 @@ def _fernet() -> Fernet:
 
 
 def _encrypt_session(session: dict) -> str:
+    """ Internal helper that supports the encrypt session operation. """
     logger.info("Inside of _encrypt_session")
     return _fernet().encrypt(json.dumps(session, separators=(",", ":")).encode()).decode()
 
 
 def _decrypt_session(value: str) -> dict:
+    """ Internal helper that supports the decrypt session operation. """
     logger.info("Inside of _decrypt_session")
     try:
         decoded = _fernet().decrypt(value.encode()).decode()
@@ -79,6 +83,7 @@ def _decrypt_session(value: str) -> dict:
 
 
 def _redis_unavailable(exc: Exception) -> HTTPException:
+    """ Internal helper that supports the redis unavailable operation. """
     logger.info("Inside of _redis_unavailable")
     logger.exception("Redis operation failed during Jira authentication")
     return HTTPException(
@@ -89,6 +94,7 @@ def _redis_unavailable(exc: Exception) -> HTTPException:
 
 
 def start_login(request: Request, employee_identity: str) -> RedirectResponse:
+    """ Begin the Atlassian OAuth authorization flow and persist the state needed to validate the callback. """
     logger.info("Inside of start_login")
     if not configured():
         raise HTTPException(
@@ -144,6 +150,7 @@ def start_login(request: Request, employee_identity: str) -> RedirectResponse:
 
 
 def finish_login(code: str, state: str, request: Request, employee_identity: str) -> tuple[str, dict]:
+    """ Validate the OAuth callback and exchange the authorization code for a Jira access/refresh-token session. """
     logger.info("Inside of finish_login")
     if not code or not state:
         raise HTTPException(400, "Atlassian did not return an authorization code and state.")
@@ -249,6 +256,7 @@ def finish_login(code: str, state: str, request: Request, employee_identity: str
 
 
 def _load_session(sid: str) -> dict | None:
+    """ Internal helper that supports the load session operation. """
     logger.info("Inside of _load_session")
     try:
         encrypted = session_store.get_jira_session(sid)
@@ -258,6 +266,7 @@ def _load_session(sid: str) -> dict | None:
 
 
 def _refresh_session(sid: str, session: dict) -> dict | None:
+    """ Internal helper that supports the refresh session operation. """
     logger.info("Inside of _refresh_session")
     # Lock + reload prevents concurrent workers from reusing a rotated refresh token.
     try:
@@ -340,6 +349,7 @@ def _refresh_session(sid: str, session: dict) -> dict | None:
 
 
 def get_session(request: Request, employee_identity: str) -> dict | None:
+    """ Load a valid Jira OAuth session, refreshing credentials when required by the implementation. """
     logger.info("Inside of get_session")
     sid = request.cookies.get(COOKIE_NAME)
     if not sid:
@@ -359,6 +369,7 @@ def get_session(request: Request, employee_identity: str) -> dict | None:
 
 
 def disconnect(request: Request, employee_identity: str) -> str | None:
+    """ Remove the stored Jira OAuth session for the employee. """
     logger.info("Inside of disconnect")
     sid = request.cookies.get(COOKIE_NAME)
     if sid:

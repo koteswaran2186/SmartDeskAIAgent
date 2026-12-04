@@ -27,6 +27,7 @@ from backend.tracing import traceable
 
 logger = get_logger("rag")
 class GroundedAnswer(BaseModel):
+    """ Implement the GroundedAnswer operation used by this module. """
     answer: str = Field(description="A concise answer supported only by the retrieved documents.")
     sufficient_context: bool = Field(
         description=(
@@ -86,11 +87,14 @@ RETRIEVAL_K = min(MAX_RETRIEVAL_SOURCES, max(1, int(os.getenv("RAG_TOP_K", "3"))
 
 
 class _RetrievalBudget:
+    """ Internal helper that supports the RetrievalBudget operation. """
     def __init__(self, remaining: int):
+        """ Internal helper that supports the init operation. """
         self.remaining = max(0, min(int(remaining), 3))
         self.lock = RLock()
 
     def take(self, requested: int) -> int:
+        """ Implement the take operation used by this module. """
         with self.lock:
             granted = min(max(0, requested), self.remaining)
             self.remaining -= granted
@@ -218,6 +222,7 @@ def _bm25_rank(question: str, index_data: dict[str, Any], limit: int) -> list[tu
 
 
 def _source_record(doc: Any, score: float | None = None, **scores: float) -> dict:
+    """ Internal helper that supports the source record operation. """
     logger.info("Inside of _source_record")
     metadata = doc.metadata or {}
     result = {
@@ -287,6 +292,7 @@ def retrieve_knowledge(
 
     # Stable identity for deduplication across dense and lexical result sets.
     def doc_key(doc: Document) -> tuple[str, str, str]:
+        """ Implement the doc key operation used by this module. """
         meta = doc.metadata or {}
         return (
             str(meta.get("source", "")),
@@ -323,6 +329,7 @@ def retrieve_knowledge(
     name="Grounded RAG Answer", run_type="chain", tags=["smartdesk", "rag", "grounded-generation"]
 )
 def ask_knowledge_base(question: str) -> dict:
+    """ Generate an answer grounded in the retrieved knowledge-base context. """
     logger.info("Inside of ask_knowledge_base")
     question = (question or "").strip()
     if not question:

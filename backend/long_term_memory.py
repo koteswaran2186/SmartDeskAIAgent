@@ -61,6 +61,7 @@ def _connect() -> Iterator[sqlite3.Connection]:
 
 
 def initialize_memory_store() -> None:
+    """ Initialize the persistent employee-memory storage and its required schema or indexes. """
     logger.info("Inside of initialize_memory_store")
     with _DB_LOCK, _connect() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS employee_memories (
@@ -103,6 +104,7 @@ def initialize_memory_store() -> None:
 
 
 def _safe_employee_id(employee_id: str | None) -> str:
+    """ Internal helper that supports the safe employee id operation. """
     logger.info("Inside of _safe_employee_id")
     value = (employee_id or "").strip()
     if not value or len(value) > 256:
@@ -111,6 +113,7 @@ def _safe_employee_id(employee_id: str | None) -> str:
 
 
 def _embedding(text: str) -> list[float] | None:
+    """ Internal helper that supports the embedding operation. """
     logger.info("Inside of _embedding")
     try:
         from backend.config import embeddings
@@ -120,6 +123,7 @@ def _embedding(text: str) -> list[float] | None:
 
 
 def _extract_facts(message: str) -> list[tuple[str, str]]:
+    """ Internal helper that supports the extract facts operation. """
     logger.info("Inside of _extract_facts")
     text = re.sub(r"\s+", " ", (message or "")).strip()
     if not text or len(text) > 2000 or _BLOCKED.search(text) or _UNSAFE_MEMORY.search(text):
@@ -141,6 +145,7 @@ def _extract_facts(message: str) -> list[tuple[str, str]]:
 
 
 def remember_employee_message(employee_id: str, message: str, conversation_id: str | None = None) -> int:
+    """ Extract and persist useful employee-specific facts from a conversation message. """
     logger.info("Inside of remember_employee_message")
     employee_id = _safe_employee_id(employee_id)
     facts = _extract_facts(message)
@@ -165,6 +170,7 @@ def remember_employee_message(employee_id: str, message: str, conversation_id: s
 
 
 def retrieve_employee_memories(employee_id: str, query: str, limit: int = 5) -> list[dict[str, Any]]:
+    """ Retrieve relevant long-term employee memories for use as conversation context. """
     logger.info("Inside of retrieve_employee_memories")
     employee_id = _safe_employee_id(employee_id)
     with _DB_LOCK, _connect() as conn:
@@ -361,6 +367,7 @@ def retrieve_cached_employee_answer(
 
 
 def list_employee_memories(employee_id: str) -> list[dict[str, Any]]:
+    """ List the stored memory entries for the specified employee. """
     logger.info("Inside of list_employee_memories")
     employee_id = _safe_employee_id(employee_id)
     with _DB_LOCK, _connect() as conn:
@@ -369,6 +376,7 @@ def list_employee_memories(employee_id: str) -> list[dict[str, Any]]:
 
 
 def delete_employee_memory(employee_id: str, memory_id: int | None = None) -> int:
+    """ Delete the selected memory entry belonging to the employee. """
     logger.info("Inside of delete_employee_memory")
     employee_id = _safe_employee_id(employee_id)
     with _DB_LOCK, _connect() as conn:
@@ -389,6 +397,7 @@ def delete_employee_memory(employee_id: str, memory_id: int | None = None) -> in
 
 
 def format_memory_context(memories: list[dict[str, Any]]) -> str:
+    """ Format retrieved employee memories into a context block suitable for prompting. """
     logger.info("Inside of format_memory_context")
     if not memories:
         return ""
