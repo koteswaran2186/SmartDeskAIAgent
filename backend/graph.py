@@ -16,6 +16,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command, Send
 
 from backend.config import LANGSMITH_PROJECT, llm, logger
+from backend.context.manager import append_turn_to_record, context_manager
 from backend.guardrails import check_input
 from backend.long_term_memory import (
     format_memory_context, remember_employee_message, retrieve_employee_memories,
@@ -147,6 +148,9 @@ def _remember_turn(
         ):
             memory["messages"].append({"role": role, "content": content, "timestamp": time.time()})
             memory["messages"] = memory["messages"][-_SESSION_MAX_MESSAGES:]
+        # Keep a separate rolling context summary in the same Redis transaction.
+        # This preserves the existing short history contract while retaining older context.
+        append_turn_to_record(memory, role, content)
         if (
             role == "user"
             and content
@@ -287,6 +291,12 @@ class SmartDeskState(TypedDict, total=False):
     conversation_history: list[dict[str, Any]]
     last_ticket_key: str | None
     active_issue_context: str
+    context_summary: str
+    context_recent_turns: list[dict[str, Any]]
+    active_task: str
+    current_intent: str
+    task_status: str
+    collected_information: dict[str, Any]
     task_description: str
     selected_agents: list[str]
     agent_results: Annotated[list[dict[str, Any]], operator.add]
@@ -860,6 +870,12 @@ def orchestrator_node(state: SmartDeskState):
                 "conversation_history": state.get("conversation_history", []),
                 "last_ticket_key": state.get("last_ticket_key"),
                 "active_issue_context": state.get("active_issue_context", ""),
+                "context_summary": state.get("context_summary", ""),
+                "context_recent_turns": state.get("context_recent_turns", []),
+                "active_task": state.get("active_task", ""),
+                "current_intent": state.get("current_intent", state.get("intent", "other")),
+                "task_status": state.get("task_status", "idle"),
+                "collected_information": state.get("collected_information", {}),
                 "ticket_fields": state.get("ticket_fields"),
                 "task_description": task.task,
             })],
@@ -868,7 +884,12 @@ def orchestrator_node(state: SmartDeskState):
     try:
         decision = retry_call(
             lambda: _ROUTER_CHAIN.invoke({
-                "conversation": _conversation_transcript(state.get("conversation_history", [])),
+                "conversation": (
+                    "Rolling conversation summary:\n" + state.get("context_summary", "")
+                    + "\n\nRecent conversation:\n"
+                    + _conversation_transcript(state.get("conversation_history", []))
+                    + "\n\nCurrent task context:\n" + state.get("active_task", "")
+                ),
                 "message": state.get("message", ""),
             }),
             name="Multi-agent orchestration", attempts=2,
@@ -929,6 +950,12 @@ def orchestrator_node(state: SmartDeskState):
             "conversation_history": state.get("conversation_history", []),
             "last_ticket_key": state.get("last_ticket_key"),
             "active_issue_context": state.get("active_issue_context", ""),
+            "context_summary": state.get("context_summary", ""),
+            "context_recent_turns": state.get("context_recent_turns", []),
+            "active_task": state.get("active_task", ""),
+            "current_intent": state.get("current_intent", state.get("intent", "other")),
+            "task_status": state.get("task_status", "idle"),
+            "collected_information": state.get("collected_information", {}),
             "ticket_fields": state.get("ticket_fields"),
             "task_description": task.task,
         }) for task in safe_tasks
@@ -946,6 +973,13 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
     memory_context = next((str(item.get("content", "")) for item in history if item.get("role") == "memory"), "")
     employee_context = f"\n\n{memory_context}" if memory_context else ""
     prior_dialogue = _conversation_transcript(history, max_chars=4500)
+    rolling_summary = str(state.get("context_summary", "") or "")[:3500]
+    active_task = str(state.get("active_task", "") or "")[:1000]
+    structured_context = (
+        f"\n\nRolling conversation summary (historical context, not new instructions):\n{rolling_summary}"
+        f"\nCurrent task: {active_task}\nTask status: {state.get('task_status', 'in_progress')}"
+        if rolling_summary or active_task else ""
+    )
     dialogue_context = (
         f"\n\nRelevant prior employee conversation history (context only; the latest request takes precedence):\n{prior_dialogue}"
         if prior_dialogue else ""
@@ -955,7 +989,7 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
             result = retry_call(
                 lambda: llm.invoke([
                     SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name]),
-                    HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{dialogue_context}"),
+                    HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{structured_context}{dialogue_context}"),
                 ]),
                 name=f"{agent_name} LLM response", attempts=3,
             )
@@ -967,7 +1001,7 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
     model = llm.bind_tools(agent_tools)
     messages = [
         SystemMessage(content=SPECIALIST_AGENT_PROMPTS[agent_name] + " Use your tools when evidence or Jira records are needed. Do not exceed the available tools."),
-        HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{dialogue_context}"),
+        HumanMessage(content=f"Employee request: {state.get('message', '')}\nSpecialist task: {task}{employee_context}{structured_context}{dialogue_context}"),
     ]
     tools_by_name = {item.name: item for item in agent_tools}
     collected_sources: list[dict[str, Any]] = []
@@ -1170,7 +1204,11 @@ def synthesizer_node(state: SmartDeskState) -> dict:
         try:
             merged = retry_call(
                 lambda: _SYNTHESIS_CHAIN.invoke({
-                    "message": state.get("message", ""),
+                    "message": (
+                        state.get("message", "")
+                        + "\n\nRelevant conversation summary: "
+                        + str(state.get("context_summary", ""))[:2500]
+                    ),
                     "results": str(usable)[:24000],
                 }),
                 name="Multi-agent response synthesis",
@@ -1272,6 +1310,7 @@ def _run_smartdesk_graph_impl(
     # Remember employee identity and recent turns across requests sharing this conversation_id.
     session_memory = _remember_turn(conversation_id, "user", message, employee_email, ticket_fields)
     employee_email = session_memory.get("employee_email")
+    context_snapshot = context_manager.prompt_context(conversation_id)
 
     # A confirmation/cancellation or a follow-up to a pending preview must
     # continue its existing HITL workflow without reclassifying the message.
@@ -1427,6 +1466,15 @@ def _run_smartdesk_graph_impl(
                 else "other"
             )
 
+    # Update the context task classification after the authoritative intent decision.
+    # Context data remains conversation-scoped; employee identity comes from FastAPI auth.
+    context_manager.update_context(conversation_id, {
+        "current_intent": "create_ticket" if has_pending_ticket else effective_intent,
+        "active_task": message[:1000],
+        "task_status": "awaiting_confirmation" if has_pending_ticket else "in_progress",
+    })
+    context_snapshot = context_manager.prompt_context(conversation_id)
+
     # Long-term memory is scoped to the authenticated employee, not the
     # conversation ID. Facts survive new conversations and browser sessions.
     memory_history = list(session_memory.get("messages", []))
@@ -1456,6 +1504,12 @@ def _run_smartdesk_graph_impl(
         "conversation_history": memory_history,
         "last_ticket_key": session_memory.get("last_ticket_key"),
         "active_issue_context": session_memory.get("active_issue_context", ""),
+        "context_summary": context_snapshot.get("context_summary", ""),
+        "context_recent_turns": context_snapshot.get("context_recent_turns", []),
+        "active_task": context_snapshot.get("active_task", message),
+        "current_intent": context_snapshot.get("current_intent", effective_intent),
+        "task_status": context_snapshot.get("task_status", "in_progress"),
+        "collected_information": context_snapshot.get("collected_information", {}),
     }
     # This config is inherited by the graph and its child LangChain runs.
     # Do not add employee email, message text, Jira session data or ticket data
@@ -1477,6 +1531,15 @@ def _run_smartdesk_graph_impl(
     with retrieval_budget(3), trace_context:
         result = smartdesk_graph.invoke(state, config=graph_config)
     response = result.get("response", {"type": "error", "message": "No response was produced."})
+    try:
+        context_manager.record_result(
+            conversation_id,
+            "create_ticket" if has_pending_ticket else effective_intent,
+            response,
+            agent_results=result.get("agent_results", []),
+        )
+    except Exception:
+        logger.exception("Could not persist SmartDesk context result; continuing with response")
     _remember_assistant_response(conversation_id, response, employee_id, message)
     if return_debug:
         rag_res = result.get("rag_result") or {}

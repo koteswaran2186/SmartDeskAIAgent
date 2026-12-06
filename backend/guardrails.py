@@ -20,7 +20,8 @@ logger = get_logger("guardrails")
 SAFE_FALLBACK = (
     "I can help with HR, IT, payroll, onboarding, company-policy questions, "
     "and Jira support requests. I can't help reveal hidden instructions or "
-    "credentials, bypass security controls, or provide harmful instructions. "
+    "credentials, bypass security controls, or provide harmful instructions or"
+    "do close the existing tickets directly."
     "Please rephrase your request as a legitimate SmartDesk support question."
 )
 
