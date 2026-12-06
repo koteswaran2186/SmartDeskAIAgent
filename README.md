@@ -80,7 +80,8 @@ flowchart TD
     API --> Guard[Input Guardrails<br/>backend/guardrails.py]
     API --> Session[Conversation / HITL State<br/>backend/session_store.py]
     Session --> Redis
-    API --> Graph[LangGraph Workflow<br/>backend/graph.py]
+    Session --> Context[Context Manager<br/>backend/context/manager.py]
+    Context --> Graph[LangGraph Supervisor + Specialists<br/>backend/graph.py]
 
     Graph --> Intent{Intent / Workflow}
     Intent -->|Greeting| General[General Chat LLM]
@@ -131,11 +132,17 @@ flowchart TD
 
 ### Dataset coverage
 
-The current project archive includes one starter JSON dataset:
+The current project contains four knowledge-base JSON files:
 
-- `dataset/smartdesk_it_hr_knowledge.json` — structured employee-support question/answer records covering IT support, HR policies, onboarding, and payroll/compensation topics. The file contains 38 starter records in the supplied P0-fix snapshot.
+| Dataset | Records |
+|---|---:|
+| `dataset/ITSupportDataset.json` | 91 |
+| `dataset/hr-policies.json` | 64 |
+| `dataset/onboarding.json` | 25 |
+| `dataset/payroll_Comp.json` | 20 |
+| **Total** | **200** |
 
-The ingestion code also supports other compatible JSON files placed directly inside the configured dataset directory. The filenames in the original draft (`hr-policies.json`, `ITSupportDataset.json`, `onboarding.json`, and `payroll_Comp.json`) are examples of possible future files; they are not separate files in the current archive.
+Two files contain trailing commas; `backend/data.py` includes the repair logic used by ingestion. Dataset presence and parseability are source-archive checks; successful ingestion and retrieval must be confirmed against the running ChromaDB instance.
 
 ### Record-level semantic chunking (`backend/data.py`)
 
@@ -199,6 +206,31 @@ The preview contains the ticket summary, description, employee ID, employee emai
 
 ---
 
+## Context Management Layer
+
+The application includes a short-term context layer under `backend/context/` that works alongside (not instead of) the existing Redis session store and employee long-term memory:
+
+- `backend/context/manager.py` manages the conversation summary, recent turns, active task, intent, task status, and safe collected-information metadata.
+- `backend/context/summarizer.py` performs bounded extractive summarization. It does not invent facts or require an additional model call.
+- `backend/graph.py` appends each user/assistant turn to the context record in the same Redis update used by the existing conversation store, then passes the summary and active task to the supervisor and specialist agents.
+- The existing `backend/long_term_memory.py` remains responsible for employee-scoped cross-conversation memory. ChromaDB remains the company knowledge base. Jira remains the source of truth for ticket records.
+- Context records are nested in the existing employee-namespaced conversation Redis record, so the current TTL and isolation rules continue to apply. Jira pending/completed ticket fields are preserved when context is cleared.
+
+Optional context settings (defaults shown):
+
+```dotenv
+SMARTDESK_CONTEXT_MAX_RECENT_TURNS=12
+SMARTDESK_CONTEXT_SUMMARY_MAX_CHARS=3500
+```
+
+The short-term context layer is conversation-scoped. Employee identity is still obtained from the authenticated backend session; never accept it from the browser or an LLM-generated context field. Do not store passwords, OAuth tokens, or secrets in context. The current summarizer is extractive and bounded; replace it with an LLM summarizer only after adding explicit factuality, privacy, and regression tests.
+
+Run the focused tests with:
+
+```bash
+pytest -q tests/test_context_management.py
+```
+
 ## Authentication and Session Management
 
 ### Employee sign-in
@@ -241,45 +273,48 @@ Set the generated value as `JIRA_TOKEN_ENCRYPTION_KEY`. Keep this key stable and
 ```text
 SmartDesk-AI/
 ├── backend/
-│   ├── __init__.py
-│   ├── main.py              # FastAPI app, employee auth, Jira OAuth and chat endpoints
-│   ├── graph.py             # LangGraph routing, RAG escalation, HITL and duplicate checks
-│   ├── rag.py               # Chroma dense + BM25 retrieval, RRF and grounded generation
-│   ├── data.py              # JSON record ingestion and ChromaDB upserts
-│   ├── jira_service.py      # Jira issue creation, search, status, details and comments
-│   ├── jira_auth.py         # Atlassian OAuth 2.0 (3LO), Redis sessions and token encryption
-│   ├── employee_auth.py     # Employee password verification and Redis-backed sessions
-│   ├── session_store.py     # Redis conversation, OAuth and HITL state storage
-│   ├── guardrails.py        # Input safety checks
-│   ├── prompts.py           # Intent, ticket, duplicate and response prompts
-│   ├── tools.py              # LangChain Jira status tool
-│   ├── retry.py              # Retry/backoff helper
-│   ├── tracing.py            # LangSmith tracing status/decorators
-│   ├── config.py             # Project-root environment loading and OpenAI clients
-│   ├── eval_dataset.py       # Evaluation dataset helpers
-│   └── eval_runner.py        # LangSmith evaluation runner
-├── frontend/
-│   ├── server.js             # Express API gateway (port 3000)
-│   ├── vite.config.js         # Vite development server and /api proxy (port 5173)
-│   ├── package.json           # Frontend dependencies and scripts
-│   ├── package-lock.json
-│   └── src/
-│       ├── App.jsx            # React employee-support UI
-│       ├── main.jsx
-│       └── styles.css
+│   ├── context/
+│   │   ├── __init__.py
+│   │   ├── manager.py          # Redis-backed conversation/task context
+│   │   └── summarizer.py       # Bounded extractive conversation summary
+│   ├── evaluation/
+│   │   ├── eval_dataset.py
+│   │   └── eval_runner.py
+│   ├── main.py                 # FastAPI, authentication, Jira OAuth and chat APIs
+│   ├── graph.py                # LangGraph supervisor, specialists and synthesis
+│   ├── rag.py                  # Chroma dense + BM25 retrieval and grounded generation
+│   ├── data.py                 # JSON ingestion and ChromaDB upserts
+│   ├── jira_service.py         # Jira creation, search, status and ticket details
+│   ├── jira_auth.py            # Atlassian OAuth and Redis-backed encrypted sessions
+│   ├── employee_auth.py        # Employee authentication and Redis sessions
+│   ├── session_store.py        # Redis conversation, OAuth and HITL state
+│   ├── long_term_memory.py     # Employee-scoped cross-conversation memory
+│   ├── guardrails.py
+│   ├── prompts.py
+│   ├── tools.py
+│   ├── retry.py
+│   ├── tracing.py
+│   └── config.py
 ├── dataset/
-│   └── hr-policies.json
-│   └── ITSupportDatset.json
-│   └── onboarding.json
-│   └── payrolljson
-├── backend/chroma_db/         # Created locally for persistent ChromaDB data
-├── .env                      # Local secrets/configuration; do not commit
+│   ├── ITSupportDataset.json
+│   ├── hr-policies.json
+│   ├── onboarding.json
+│   └── payroll_Comp.json
+├── frontend/
+│   ├── server.js
+│   ├── package.json
+│   └── src/
+├── tests/
+│   ├── test_context_management.py
+│   └── ...
+├── docker-compose.yaml
+├── requirements.txt
+├── pyproject.toml
+├── .env.context.example
 └── README.md
 ```
 
-`backend/chroma_db/` is created/populated locally when the ChromaDB collection is initialized. The current supplied archive does not include a Python dependency manifest or `.env.example`; keep those in the repository as the project is prepared for handoff/deployment.
-
----
+`backend/chroma_db/` is created/populated when the knowledge collection is initialized. Keep the project-root `.env` out of source control.
 
 ## Environment Configuration
 
@@ -397,17 +432,17 @@ py -m venv .venv
 
 ### 3. Install backend dependencies
 
-The supplied project archive does not currently include `requirements.txt`. Install the runtime packages used by the backend:
+The project includes `requirements.txt`:
 
 ```bash
 python -m pip install --upgrade pip
-python -m pip install fastapi "uvicorn[standard]" pydantic email-validator python-dotenv openai langchain langchain-core langchain-community langchain-openai langchain-chroma langchain-text-splitters langgraph chromadb redis requests cryptography langsmith
+python -m pip install -r requirements.txt
 ```
 
-For a repeatable setup, freeze the working environment and commit a reviewed dependency file:
+For development tests, also install pytest and coverage tooling if they are not already present:
 
 ```bash
-python -m pip freeze > requirements.txt
+python -m pip install pytest pytest-cov httpx
 ```
 
 ### 4. Configure `.env` and employee credentials
@@ -571,8 +606,8 @@ The `/chat` request supports fields such as `conversation_id`, `message`, `inten
 
 The project contains:
 
-- `backend/eval_dataset.py` — evaluation dataset preparation/helpers.
-- `backend/eval_runner.py` — LangSmith evaluation runner with a deterministic Jira fixture for ticket-status evaluation paths.
+- `backend/evaluation/eval_dataset.py` — evaluation dataset preparation/helpers.
+- `backend/evaluation/eval_runner.py` — evaluation runner and orchestration evaluation helpers.
 - `backend/tracing.py` — tracing status and decorators.
 
 LangSmith tracing is optional and disabled by default. Configure `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` to enable it. The current backend configuration sets `LANGSMITH_HIDE_INPUTS=true` and `LANGSMITH_HIDE_OUTPUTS=true` by default to reduce exposure of employee messages and ticket content in traces.
@@ -596,7 +631,7 @@ Record actual evaluation metrics and test outcomes before claiming measured retr
 - Keep `JIRA_TOKEN_ENCRYPTION_KEY` stable and securely backed up.
 - Configure the Atlassian OAuth callback URL exactly as registered in the Atlassian developer console.
 - Ensure the Jira employee-email custom field is present, configured, and searchable in the target Jira project.
-- The included 38-record dataset is starter/sample content. Replace or validate policy text against the organisation's actual HR, IT, onboarding, and payroll policies before production use.
+- The four included datasets contain 200 records in total. Validate policy text against the organisation's approved HR, IT, onboarding, and payroll policies before production use.
 - The code snapshot has not been verified against your live Redis instance, OpenAI account, Atlassian OAuth app, or Jira project. Complete end-to-end tests in a non-production Jira project before rollout.
 
 ---
@@ -653,7 +688,7 @@ Record actual evaluation metrics and test outcomes before claiming measured retr
 
 ### ChromaDB collection is empty
 
-- Confirm `dataset/smartdesk_it_hr_knowledge.json` exists and contains valid JSON records.
+- Confirm all four JSON files exist under `dataset/` and inspect ingestion logs for parsing or embedding errors.
 - Confirm `DATASET_DIR` points to the project-level dataset folder.
 - Run `python -m backend.data` from the project root and inspect ingestion logs.
 - Check the `/health` response for `knowledge_collection_count`.
