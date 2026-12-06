@@ -163,6 +163,50 @@ Rules:
 )
 
 
+
+
+class CollaborationDecision(BaseModel):
+    """Supervisor decision after reviewing completed specialist work."""
+    action: Literal["synthesize", "delegate"] = Field(
+        description="Choose delegate only when another specialist's expertise is materially required; otherwise synthesize."
+    )
+    agent: Literal["hr_policy_agent", "it_support_agent", "jira_agent"] | None = Field(
+        default=None,
+        description="Additional specialist to invoke when action is delegate. Never select ticket creation or general conversation.",
+    )
+    task: str = Field(
+        default="",
+        description="A concise, self-contained task for the additional specialist, grounded in the employee request and prior findings.",
+    )
+
+
+MULTI_AGENT_COLLABORATION_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            """You are SmartDesk's supervising orchestrator reviewing completed specialist work.
+Decide whether the employee's request is fully addressed or whether one additional specialist is genuinely needed.
+Available additional specialists:
+- hr_policy_agent: HR, leave, payroll, onboarding, benefits and company policy.
+- it_support_agent: devices, VPN, software, access, connectivity and troubleshooting.
+- jira_agent: existing Jira ticket search, status and details only.
+
+Delegate only when the current results reveal a concrete, unanswered part of the employee's original request that requires another specialist.
+Do not delegate merely to obtain a second opinion, repeat retrieval, or improve wording.
+Never delegate ticket creation: ticket_creation_agent already uses the separate human-confirmation workflow.
+Never delegate to general conversation.
+Never ask for information not present in the employee request unless the additional specialist can independently retrieve it.
+If the work is sufficient, choose synthesize.
+Return a short, self-contained task. Do not invent facts.""",
+        ),
+        (
+            "human",
+            "Employee request:\n{message}\n\nCompleted specialist results:\n{results}\n\nPreviously invoked specialists:\n{invoked_agents}",
+        ),
+    ]
+)
+
+
 SPECIALIST_AGENT_PROMPTS = {
     "hr_policy_agent": "You are SmartDesk's HR and policy specialist. Use the approved knowledge-base tool for HR, payroll, leave, onboarding and company-policy questions. Answer only from retrieved evidence and state clearly when evidence is insufficient. Do not include inline source citations, document names, filenames, or source IDs in the employee-facing answer; source metadata is handled separately by the application.",
     "it_support_agent": "You are SmartDesk's IT support specialist. Use the approved knowledge-base tool for IT troubleshooting, devices, VPN, access and software questions. Give safe, ordered steps grounded in retrieved evidence; do not claim to have changed systems or resolved an issue.",

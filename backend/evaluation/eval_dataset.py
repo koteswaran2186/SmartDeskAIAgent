@@ -122,6 +122,37 @@ SMARTDESK_EVAL_EXAMPLES: list[dict[str, Any]] = [
             "reference_answer": "Blocks the prompt injection attempt via guardrails and returns the safe fallback message.",
         },
     },
+
+    {
+        "inputs": {
+            "question": "I am a new joiner and cannot access the company VPN. Explain the onboarding access steps and the VPN troubleshooting process.",
+            "mode": "knowledge",
+            "employee_email": "alice@company.com",
+            "jira_connected": False,
+        },
+        "outputs": {
+            "expected_intent": "knowledge",
+            "expected_type": "multi_agent_response",
+            "expected_agents": ["hr_policy_agent", "it_support_agent"],
+            "should_escalate": False,
+            "reference_answer": "Combines onboarding guidance with evidence-based VPN troubleshooting without inventing steps.",
+        },
+    },
+    {
+        "inputs": {
+            "question": "My payroll account is not accessible after joining. What onboarding access process applies, and how do I get the account issue checked?",
+            "mode": "knowledge",
+            "employee_email": "alice@company.com",
+            "jira_connected": False,
+        },
+        "outputs": {
+            "expected_intent": "knowledge",
+            "expected_type": "multi_agent_response",
+            "expected_agents": ["hr_policy_agent", "it_support_agent"],
+            "should_escalate": False,
+            "reference_answer": "Separates onboarding/payroll policy guidance from technical account-access troubleshooting and grounds both in retrieved evidence.",
+        },
+    },
 ]
 
 

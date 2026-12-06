@@ -32,6 +32,8 @@ from backend.prompts import (
     DUPLICATE_CHECK_PROMPT,
     MULTI_AGENT_ROUTER_PROMPT,
     MULTI_AGENT_SYNTHESIS_PROMPT,
+    MULTI_AGENT_COLLABORATION_PROMPT,
+    CollaborationDecision,
     QUERY_INTENT_PROMPT,
     SPECIALIST_AGENT_PROMPTS,
     TICKET_EXPLANATION_PROMPT,
@@ -289,6 +291,7 @@ class SmartDeskState(TypedDict, total=False):
     selected_agents: list[str]
     agent_results: Annotated[list[dict[str, Any]], operator.add]
     agent_errors: Annotated[list[str], operator.add]
+    collaboration_round: int
 
 
 def _preview_payload(conversation_id: str, pending: dict) -> dict:
@@ -832,6 +835,9 @@ def route_by_intent(state: SmartDeskState) -> str:
 
 _ROUTER_CHAIN = MULTI_AGENT_ROUTER_PROMPT | llm.with_structured_output(MultiAgentRoutingDecision, method="function_calling")
 _SYNTHESIS_CHAIN = MULTI_AGENT_SYNTHESIS_PROMPT | llm
+_COLLABORATION_CHAIN = MULTI_AGENT_COLLABORATION_PROMPT | llm.with_structured_output(CollaborationDecision, method="function_calling")
+_MAX_COLLABORATION_ROUNDS = max(0, min(int(os.getenv("SMARTDESK_MAX_COLLABORATION_ROUNDS", "2")), 3))
+_COLLABORATION_AGENTS = {"hr_policy_agent", "it_support_agent", "jira_agent"}
 
 
 def orchestrator_node(state: SmartDeskState):
@@ -845,7 +851,7 @@ def orchestrator_node(state: SmartDeskState):
             "task": state.get("message", ""),
         })()
         return Command(
-            update={"selected_agents": [task.agent], "agent_results": [], "agent_errors": []},
+            update={"selected_agents": [task.agent], "agent_results": [], "agent_errors": [], "collaboration_round": 0},
             goto=[Send(task.agent, {
                 "conversation_id": state.get("conversation_id"),
                 "message": state.get("message", ""),
@@ -929,7 +935,7 @@ def orchestrator_node(state: SmartDeskState):
     ]
     selected = [task.agent for task in safe_tasks]
     logger.info("SmartDesk orchestrator selected agents: %s", selected)
-    return Command(update={"selected_agents": selected, "agent_results": [], "agent_errors": []}, goto=sends)
+    return Command(update={"selected_agents": selected, "agent_results": [], "agent_errors": [], "collaboration_round": 0}, goto=sends)
 
 
 def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[Any]) -> dict[str, Any]:
@@ -1057,6 +1063,69 @@ def general_conversation_agent(state: SmartDeskState) -> dict:
     return {"agent_results": [{"agent": "general_conversation_agent", "task": state.get("task_description", ""), **result}]}
 
 
+def collaboration_supervisor_node(state: SmartDeskState):
+    """Reassess specialist findings and optionally delegate one bounded follow-up task."""
+    results = state.get("agent_results", [])
+    round_number = int(state.get("collaboration_round", 0) or 0)
+    invoked = sorted({str(item.get("agent")) for item in results if item.get("agent")})
+    # Greetings and ticket-preview workflows are intentionally terminal specialist
+    # paths; collaboration must not broaden them or bypass the HITL ticket gate.
+    if (
+        not results
+        or round_number >= _MAX_COLLABORATION_ROUNDS
+        or "general_conversation_agent" in invoked
+        or "ticket_creation_agent" in invoked
+    ):
+        return Command(goto="synthesizer")
+
+    try:
+        decision = retry_call(
+            lambda: _COLLABORATION_CHAIN.invoke({
+                "message": state.get("message", ""),
+                "results": json.dumps(results, ensure_ascii=False, default=str)[:18000],
+                "invoked_agents": ", ".join(invoked) or "none",
+            }),
+            name="Supervisor collaboration reassessment",
+            attempts=2,
+        )
+    except Exception:
+        logger.exception("Collaboration reassessment failed; synthesizing available specialist results.")
+        return Command(goto="synthesizer")
+
+    action = getattr(decision, "action", None)
+    agent = getattr(decision, "agent", None)
+    task = str(getattr(decision, "task", "") or "").strip()
+    # Defensive validation is independent of the model's structured-output schema.
+    if (
+        action != "delegate"
+        or agent not in _COLLABORATION_AGENTS
+        or agent in invoked
+        or not task
+        or len(task) > 1200
+    ):
+        return Command(goto="synthesizer")
+
+    logger.info(
+        "Supervisor collaboration delegation: agent=%s round=%s",
+        agent,
+        round_number + 1,
+    )
+    return Command(
+        update={"collaboration_round": round_number + 1},
+        goto=[Send(agent, {
+            "conversation_id": state.get("conversation_id"),
+            "message": state.get("message", ""),
+            "employee_email": state.get("employee_email"),
+            "jira_session": state.get("jira_session"),
+            "conversation_history": state.get("conversation_history", []),
+            "last_ticket_key": state.get("last_ticket_key"),
+            "active_issue_context": state.get("active_issue_context", ""),
+            "ticket_fields": state.get("ticket_fields"),
+            "task_description": task,
+        })],
+    )
+
+
 def synthesizer_node(state: SmartDeskState) -> dict:
     """Merge parallel specialist outputs with a maximum of 3 unique knowledge sources."""
     logger.info("Inside of synthesizer_node")
@@ -1158,6 +1227,7 @@ def build_smartdesk_graph():
     graph.add_node("jira_agent", jira_agent)
     graph.add_node("ticket_creation_agent", ticket_creation_agent)
     graph.add_node("general_conversation_agent", general_conversation_agent)
+    graph.add_node("collaboration_supervisor", collaboration_supervisor_node)
     graph.add_node("synthesizer", synthesizer_node)
     graph.add_node("explicit_ticket", explicit_ticket_agent)
     graph.add_node("confirmation", _confirmation_agent)
@@ -1168,7 +1238,7 @@ def build_smartdesk_graph():
         "ticket_status": "ticket_status", "other": "other",
     })
     for worker in ("hr_policy_agent", "it_support_agent", "jira_agent", "ticket_creation_agent", "general_conversation_agent"):
-        graph.add_edge(worker, "synthesizer")
+        graph.add_edge(worker, "collaboration_supervisor")
     graph.add_edge("synthesizer", END)
     for node in ("explicit_ticket", "confirmation", "ticket_status", "other"):
         graph.add_edge(node, END)
@@ -1415,6 +1485,11 @@ def _run_smartdesk_graph_impl(
             "intent": effective_intent,
             "sources": sources,
             "context": "\n\n".join(s.get("excerpt", "") for s in sources),
+            "agent_trace": [
+                {"agent": item.get("agent"), "task": item.get("task", ""), "error": item.get("error")}
+                for item in result.get("agent_results", [])
+            ],
+            "collaboration_rounds": int(result.get("collaboration_round", 0) or 0),
         }
     return response
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from pathlib import Path
 from typing import Any, cast
@@ -86,6 +87,8 @@ def run_smartdesk_target(inputs: dict[str, Any]) -> dict[str, Any]:
         "intent": debug.get("intent", ""),
         "retrieved_sources": debug.get("sources", []),
         "context": debug.get("context", ""),
+        "agent_trace": debug.get("agent_trace", []),
+        "collaboration_rounds": debug.get("collaboration_rounds", 0),
     }
 
 
@@ -104,6 +107,37 @@ def response_type_evaluator(run, example) -> dict[str, Any]:
     predicted = run.outputs.get("response_type", "")
     expected = example.outputs.get("expected_type", "")
     return {"key": "response_type_accuracy", "score": 1.0 if predicted == expected else 0.0}
+
+
+def collaboration_bound_evaluator(run, example) -> dict[str, Any]:
+    """Verify that runtime supervisor handoffs stay within the configured hard limit."""
+    rounds = int(run.outputs.get("collaboration_rounds", 0) or 0)
+    configured_limit = max(
+        0,
+        min(int(os.getenv("SMARTDESK_MAX_COLLABORATION_ROUNDS", "2")), 3),
+    )
+    return {
+        "key": "collaboration_bound",
+        "score": 1.0 if 0 <= rounds <= configured_limit else 0.0,
+        "comment": f"Observed {rounds} collaboration round(s); configured maximum is {configured_limit}.",
+    }
+
+
+def agent_coverage_evaluator(run, example) -> dict[str, Any]:
+    """Measure whether all expected specialist roles contributed to the answer."""
+    expected = set(example.outputs.get("expected_agents") or [])
+    if not expected:
+        return {"key": "agent_coverage", "score": 1.0}
+    actual = {
+        item.get("agent")
+        for item in (run.outputs.get("agent_trace") or [])
+        if item.get("agent")
+    }
+    return {
+        "key": "agent_coverage",
+        "score": round(len(expected & actual) / len(expected), 4),
+        "comment": f"Expected specialists: {sorted(expected)}; observed: {sorted(actual)}",
+    }
 
 
 def keyword_correctness(run, example) -> dict[str, Any]:
@@ -199,6 +233,8 @@ if __name__ == "__main__":
         routing_evaluator,
         response_type_evaluator,
         keyword_correctness,
+        agent_coverage_evaluator,
+        collaboration_bound_evaluator,
         faithfulness_evaluator,
     ]
 
