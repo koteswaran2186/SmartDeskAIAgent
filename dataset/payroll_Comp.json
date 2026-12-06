@@ -1,0 +1,127 @@
+{
+  "dataset_name": "Employee Payroll & Compensation Q&A",
+  "version": "1.0",
+  "total_items": 20,
+  "categories": [
+    {
+      "category": "Pay-day schedule",
+      "items": [
+        {
+          "id": "PAY-01",
+          "question": "When is our regular pay day?",
+          "answer": "Salaries are processed monthly and credited to your registered bank account on the last working day of every month."
+        },
+        {
+          "id": "PAY-02",
+          "question": "What happens if pay day falls on a weekend or a public holiday?",
+          "answer": "If the last day of the month falls on a weekend or a bank holiday, your salary will be disbursed on the immediately preceding working day."
+        },
+        {
+          "id": "PAY-03",
+          "question": "What is the cut-off date for joining payroll in my first month?",
+          "answer": "If you join on or before the 20th of the month, your prorated salary for that month will be processed in the current payroll cycle. Hires joining after the 20th will receive their first prorated payout along with the following month's salary."
+        },
+        {
+          "id": "PAY-04",
+          "question": "Where can I download my monthly payslips?",
+          "answer": "Monthly payslips are uploaded to the employee payroll portal within 24 hours of salary disbursement. You can log in using your SSO credentials to view and download PDF copies anytime."
+        },
+        {
+          "id": "PAY-05",
+          "question": "How do I update my bank account details for salary credit?",
+          "answer": "Submit a bank account change request through the payroll portal along with a cancelled cheque or bank statement copy. Changes must be submitted before the 15th of the month to take effect in the current pay cycle."
+        }
+      ]
+    },
+    {
+      "category": "Tax declaration process",
+      "items": [
+        {
+          "id": "TAX-01",
+          "question": "When do I need to submit my tax and investment declarations?",
+          "answer": "New hires must submit their proposed tax declarations within 15 days of joining. Existing employees submit annual declarations during the April window at the start of the financial year."
+        },
+        {
+          "id": "TAX-02",
+          "question": "How do I choose between the Old and New tax regimes?",
+          "answer": "You can select your preferred tax regime inside the 'Tax Declaration' module on the payroll portal before the cut-off date. If no selection is made, the default regime mandated by current statutory guidelines will be applied automatically."
+        },
+        {
+          "id": "TAX-03",
+          "question": "When do I need to upload actual investment and expense proofs?",
+          "answer": "The proof submission window opens every year in January and closes in mid-February. You must upload scanned copies of rent receipts, insurance premiums, and tax-saving investment certificates to avoid higher TDS deductions in February and March."
+        },
+        {
+          "id": "TAX-04",
+          "question": "Where can I download my annual tax statement (Form 16)?",
+          "answer": "Annual tax certificates are generated and uploaded to the payroll portal by mid-June following the close of the financial year. You will receive an email notification from HR once your certificate is ready for download."
+        },
+        {
+          "id": "TAX-05",
+          "question": "What if I joined mid-year and had tax deducted by my previous employer?",
+          "answer": "You can declare your previous employment income and TDS details in the payroll portal using your prior Form 12B or final tax computation sheet. This ensures accurate cumulative tax calculation for the rest of the financial year."
+        }
+      ]
+    },
+    {
+      "category": "Salary structure",
+      "items": [
+        {
+          "id": "SAL-01",
+          "question": "What are the main components of my Cost to Company (CTC)?",
+          "answer": "Your annual CTC is divided into Fixed Pay, Statutory Contributions (such as Provident Fund and Gratuity), and Variable Pay or Performance Bonus, if applicable to your role. A detailed line-by-line breakup is provided in your offer annexure and payroll portal."
+        },
+        {
+          "id": "SAL-02",
+          "question": "Can I customize my Flexible Benefit Plan (FBP) allowances?",
+          "answer": "Yes, you can allocate funds across tax-efficient components such as House Rent Allowance (HRA), Leave Travel Allowance (LTA), fuel/commute, and books or telecom reimbursements. Restructuring can be done during the annual declaration window in April or within 15 days of joining."
+        },
+        {
+          "id": "SAL-03",
+          "question": "How are Provident Fund (PF) deductions calculated?",
+          "answer": "Both the employee and employer contribute 12% of your Basic Salary toward your Provident Fund account every month. You can view your monthly contributions and UAN details directly on your payslip."
+        },
+        {
+          "id": "SAL-04",
+          "question": "When is variable pay or performance bonus disbursed?",
+          "answer": "Variable pay is assessed based on individual and company performance milestones as outlined in your offer letter. Payouts are typically processed semi-annually or annually following the completion of performance review cycles."
+        },
+        {
+          "id": "SAL-05",
+          "question": "How is leave without pay (LWP) deducted from my monthly salary?",
+          "answer": "If you take unpaid leave after exhausting your accrued leave balance, a per-day deduction is calculated by dividing your monthly gross pay by the total calendar days in that month."
+        }
+      ]
+    },
+    {
+      "category": "Stock-option vesting",
+      "items": [
+        {
+          "id": "ESOP-01",
+          "question": "What is the standard vesting schedule for Employee Stock Options (ESOPs)?",
+          "answer": "Our standard ESOP grant vests over four years with a one-year cliff. This means 25% of your granted options vest on your first work anniversary, and the remaining 75% vest in equal quarterly installments over the next three years."
+        },
+        {
+          "id": "ESOP-02",
+          "question": "How do I accept my stock option grant letter?",
+          "answer": "Once your grant is approved by the board, you will receive an invitation email from our equity management portal. Log in to review your grant agreement, strike price, and vesting schedule, and complete the e-signature within 30 days."
+        },
+        {
+          "id": "ESOP-03",
+          "question": "What is the difference between vested options and exercised options?",
+          "answer": "Vested options are shares you have earned the right to buy based on your tenure. Exercising is the formal process of paying the predetermined strike price to convert those vested options into actual company shares."
+        },
+        {
+          "id": "ESOP-04",
+          "question": "Are there tax implications when I exercise my stock options?",
+          "answer": "Yes, the difference between the Fair Market Value (FMV) on the exercise date and your strike price is treated as a taxable perquisite, and TDS applies at the time of exercise. Additional capital gains tax applies later when you sell the shares."
+        },
+        {
+          "id": "ESOP-05",
+          "question": "What happens to my unvested and vested options if I leave the company?",
+          "answer": "All unvested options are forfeited upon your last working day. For vested options, you have a post-termination exercise window—typically 90 days from your exit date—to exercise them before they lapse."
+        }
+      ]
+    }
+  ]
+}

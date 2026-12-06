@@ -1,0 +1,157 @@
+{
+  "dataset_name": "Employee Onboarding Q&A",
+  "version": "1.0",
+  "total_items": 25,
+  "categories": [
+    {
+      "category": "Day-one checklist",
+      "items": [
+        {
+          "id": "DOC-01",
+          "question": "What time should I arrive on my first day, and where do I go?",
+          "answer": "Please arrive at the main reception desk 15 minutes before your scheduled start time. Ask for your HR onboarding coordinator, who will greet you and issue your visitor pass."
+        },
+        {
+          "id": "DOC-02",
+          "question": "What documents do I need to bring on my first day?",
+          "answer": "Bring a valid government-issued photo ID, proof of work authorization, and your bank details for payroll setup. If you have not uploaded your signed offer letter or tax forms online, bring physical copies of those as well."
+        },
+        {
+          "id": "DOC-03",
+          "question": "What happens during the first-day orientation session?",
+          "answer": "Your first morning includes a welcome session with HR, a tour of the office, and an overview of company policies. In the afternoon, you will meet your manager and team to review your first-week schedule."
+        },
+        {
+          "id": "DOC-04",
+          "question": "How do I get my permanent office access badge?",
+          "answer": "HR will take your photo during morning orientation and submit it to building security. Your permanent access badge will be ready for pickup by the end of your first day."
+        },
+        {
+          "id": "DOC-05",
+          "question": "What should I wear on my first day?",
+          "answer": "Our standard office dress code is smart casual. If you have client-facing meetings scheduled on day one, your hiring manager will let you know in advance if business attire is required."
+        }
+      ]
+    },
+    {
+      "category": "IT equipment allocation",
+      "items": [
+        {
+          "id": "IT-01",
+          "question": "When and how will I receive my work laptop and accessories?",
+          "answer": "Your laptop, charger, and standard peripherals (mouse, headset, and adapter) will be ready at your desk on your first morning. For remote hires, equipment is shipped via tracked courier to arrive at least two days before your start date."
+        },
+        {
+          "id": "IT-02",
+          "question": "Can I choose between a Windows PC and a MacBook?",
+          "answer": "Standard hardware is assigned based on your role and department requirements. If your role allows a choice, your hiring manager will confirm your preference before your start date."
+        },
+        {
+          "id": "IT-03",
+          "question": "How do I get my login credentials and email address?",
+          "answer": "IT will send a temporary password and login instructions to your personal email address 24 hours before you start. You will be prompted to set a permanent password and configure multi-factor authentication (MFA) during your first login."
+        },
+        {
+          "id": "IT-04",
+          "question": "What if I need specific software or tools for my role?",
+          "answer": "Core tools like email, messaging, and document suites come pre-installed on your machine. To request specialized software licenses, submit a ticket through the internal IT Service Desk portal once you log in."
+        },
+        {
+          "id": "IT-05",
+          "question": "Who do I contact if my equipment is damaged or not working properly?",
+          "answer": "Contact the IT Helpdesk via the internal support chat, by phone, or by visiting the walk-up IT support bar on your floor. Broken hardware is replaced or repaired within one business day."
+        }
+      ]
+    },
+    {
+      "category": "Benefits enrollment",
+      "items": [
+        {
+          "id": "BEN-01",
+          "question": "When am I eligible to enroll in company benefits?",
+          "answer": "You are eligible to enroll starting on your first day of employment. You have a 30-calendar-day window from your hire date to submit your elections."
+        },
+        {
+          "id": "BEN-02",
+          "question": "How do I sign up for health, dental, and vision insurance?",
+          "answer": "Log into the HR benefits portal using your single sign-on (SSO) credentials and select the 'New Hire Enrollment' task. Follow the step-by-step prompts to review plan options and add eligible dependents."
+        },
+        {
+          "id": "BEN-03",
+          "question": "When does my insurance coverage officially begin?",
+          "answer": "Coverage takes effect retroactively from your hire date once your enrollment is approved. Digital insurance cards become available in the provider's app within 5 to 7 business days after submission."
+        },
+        {
+          "id": "BEN-04",
+          "question": "What happens if I miss the 30-day enrollment deadline?",
+          "answer": "If you miss the initial 30-day window, you will be automatically enrolled in the default single-coverage baseline plan. You will not be able to make changes until the next annual open enrollment period unless you experience a qualifying life event (such as marriage or the birth of a child)."
+        },
+        {
+          "id": "BEN-05",
+          "question": "Does the company offer retirement plans or wellness stipends?",
+          "answer": "Yes, you can enroll in the company retirement savings plan at any time through the payroll portal, with employer matching starting after 90 days. Information on annual wellness, home-office, or learning stipends is available under the 'Perks & Allowances' tab in the HR portal."
+        }
+      ]
+    },
+    {
+      "category": "Buddy programme",
+      "items": [
+        {
+          "id": "BUD-01",
+          "question": "What is the onboarding buddy programme?",
+          "answer": "The buddy programme pairs every new hire with an experienced peer outside their immediate reporting line. Your buddy acts as an informal guide to help you navigate company culture, unwritten norms, and day-to-day workflows."
+        },
+        {
+          "id": "BUD-02",
+          "question": "When will I meet my onboarding buddy?",
+          "answer": "Your buddy will reach out via email or chat during your first two days to schedule an introductory coffee chat or virtual call. Many buddies also join new hires for lunch on their first day."
+        },
+        {
+          "id": "BUD-03",
+          "question": "What types of questions can I ask my buddy?",
+          "answer": "You can ask your buddy anything you might feel hesitant to ask your manager. Common topics include where to find internal resources, how meetings are run, best lunch spots nearby, and how different teams collaborate."
+        },
+        {
+          "id": "BUD-04",
+          "question": "How long does the buddy relationship last?",
+          "answer": "The formal buddy programme lasts for your first 90 days, with recommended weekly check-ins during month one and bi-weekly check-ins during months two and three. Many pairs continue to stay in touch informally afterward."
+        },
+        {
+          "id": "BUD-05",
+          "question": "What if my buddy is on leave or our schedules do not align?",
+          "answer": "Let your HR onboarding coordinator know if you are having trouble connecting with your assigned buddy. HR will quickly pair you with an alternate buddy so you have continuous support."
+        }
+      ]
+    },
+    {
+      "category": "Probation period",
+      "items": [
+        {
+          "id": "PRB-01",
+          "question": "How long is the standard probation period?",
+          "answer": "The standard probation period is three months (90 days) from your start date, unless otherwise stated in your employment contract."
+        },
+        {
+          "id": "PRB-02",
+          "question": "How is my performance evaluated during probation?",
+          "answer": "Your manager will set clear 30-, 60-, and 90-day goals during your first week. You will have formal check-in reviews at the end of each month to discuss your progress, gather feedback, and address any roadblocks."
+        },
+        {
+          "id": "PRB-03",
+          "question": "Am I allowed to take paid time off (PTO) during my probation period?",
+          "answer": "You begin accruing PTO from day one, though we encourage limiting extended leave during the first 90 days so you do not miss key training. Short pre-planned trips or urgent personal days can be approved directly by your manager."
+        },
+        {
+          "id": "PRB-04",
+          "question": "What happens at the end of the probation period?",
+          "answer": "Near the 90-day mark, your manager will conduct a final probation review and submit an evaluation to HR. Upon successful completion, you will receive a formal confirmation letter transitioning you to permanent employee status."
+        },
+        {
+          "id": "PRB-05",
+          "question": "Can the probation period be extended?",
+          "answer": "If a manager feels more time is needed to assess your performance or if you had an extended absence, probation may be extended by up to 30 or 60 days. Any extension will be discussed with you in advance alongside a clear support plan."
+        }
+      ]
+    }
+  ]
+}

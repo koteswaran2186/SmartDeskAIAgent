@@ -1,0 +1,639 @@
+[
+  {
+    "source": "ITSupportDataset",
+    "record_id": "1aiu3lrqi",
+    "category": "Network",
+    "question": "Why does the office network printer keep disconnecting and requiring manual IP reconfiguration?",
+    "answer": "Intermittent printer disconnections usually happen when the printer uses a dynamic DHCP IP address that expires or conflicts with another device. Contact IT to assign a static IP address or DHCP reservation for the printer on the network router, then re-add the printer on your computer using its permanent IP address."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "kz5mjjpox",
+    "category": "Network",
+    "question": "How do I resolve permission errors when accessing a shared network drive that previously worked?",
+    "answer": "First, verify you are connected to the corporate network or VPN and refresh your credentials by locking and unlocking your workstation. If access is still denied, submit an IT ticket with the exact folder path and error message so IT can audit your Active Directory security group permissions."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "86eza0fwq",
+    "category": "Software",
+    "question": "What should I do if an application keeps crashing due to a suspected software conflict?",
+    "answer": "Restart your computer, close background applications, and ensure both your operating system and the affected app are updated to the latest version. If crashes persist, note the exact time of the crash and contact IT support to review Windows Event Viewer logs and resolve conflicting configurations."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "jtw509e3n",
+    "category": "Software",
+    "question": "How do I create and share a new Google Calendar for team scheduling?",
+    "answer": "Open Google Calendar, click the '+' next to 'Other calendars' on the left panel, and select 'Create new calendar.' Name the calendar, click 'Create,' then open its 'Settings and sharing' menu to add team members under 'Share with specific people or groups' and assign appropriate viewing or editing permissions."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "tso616mbn",
+    "category": "Software",
+    "question": "How can I request access to an Asana project for team collaboration?",
+    "answer": "Submit a Software Access request through the IT Support Portal specifying the exact Asana project name and the level of access needed (member or viewer). Include your manager's approval if required for licensed workspaces."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "6bqwkmxi1",
+    "category": "Software",
+    "question": "How do I fix an email client that fails to sync with the server due to a corrupted profile?",
+    "answer": "Close your email client, verify your internet connection, and test logging in via the webmail portal to confirm your account is active. If webmail works, contact IT support to rebuild your local mail profile and re-sync your mailbox data safely."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "cythbyl5p",
+    "category": "Account",
+    "question": "How do I request access to the DB storage folder?",
+    "answer": "Submit an Account Access request in the IT Help Center specifying the DB storage folder path and business justification. Once approved by the data owner or your manager, IT will provision the required folder permissions."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "u43q44ro8",
+    "category": "Account",
+    "question": "What should I do if I forgot my company email password and cannot log in?",
+    "answer": "Use the 'Forgot Password' link on the company Single Sign-On (SSO) login page to reset your password via your registered multi-factor authentication method. If you are locked out or haven't enrolled in self-service reset, contact the IT Helpdesk to verify your identity and issue a temporary password."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "nay58n9jf",
+    "category": "Training",
+    "question": "Where can I find guidance on how to navigate and use the company intranet?",
+    "answer": "Visit the 'Getting Started' or 'Employee Resources' tab on the intranet homepage for a guided tour and sitemap. You can also search the IT Knowledge Base for 'Intranet Navigation Guide' or reach out to IT Support for a quick walkthrough."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "2apbmy56h",
+    "category": "Security",
+    "question": "Why are security group policies reverting or not applying consistently on my workstation after a restart?",
+    "answer": "Ensure your workstation is connected to the corporate network or VPN, open Command Prompt, and run 'gpupdate /force' followed by a reboot. If settings continue reverting, contact IT Security to inspect your machine's domain trust relationship and Group Policy Object (GPO) sync status."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "1sj8czs0k",
+    "category": "Security",
+    "question": "How do I resolve persistent Multi-Factor Authentication (MFA) failures across company platforms?",
+    "answer": "Ensure the date and time on your mobile device are set to update automatically, as clock drift causes MFA token failures. If codes still fail, contact IT Security to re-synchronize your MFA token or reset your authentication registration."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "l0nhq0pys",
+    "category": "Account",
+    "question": "How do I request access to a specific Jira board for a team member?",
+    "answer": "Submit an Account Access ticket with the user's email address, the name of the Jira project/board, and written approval from the project lead or manager. IT will add the user to the corresponding Jira project role."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "fs7blkcux",
+    "category": "Network",
+    "question": "How do I troubleshoot inconsistent or dropping VPN connections?",
+    "answer": "Check your local internet stability, switch from Wi-Fi to a wired connection if possible, and ensure you are running the latest version of the corporate VPN client. If disconnects continue, report the timestamps to IT Network Support so they can inspect gateway logs and client configuration."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "udgjhvvof",
+    "category": "Software",
+    "question": "What should I do if an internal web application fails to load due to browser compatibility issues?",
+    "answer": "Clear your browser cache and cookies, disable conflicting browser extensions, and test the application in an incognito window or an IT-supported browser (such as Google Chrome or Microsoft Edge). If the issue persists, contact IT with the browser version and any console error messages."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "zuj1ksh92",
+    "category": "Licensing",
+    "question": "How do I fix software license activation failures on my device?",
+    "answer": "Connect to the corporate network or VPN so your device can reach the internal licensing server, then sign out and back into the application using your company SSO credentials. If activation still fails, contact IT to verify license availability and re-assign your seat."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "3t5ctolft",
+    "category": "Communication",
+    "question": "How do I get access to our team's Slack workspace?",
+    "answer": "Sign in via the company SSO portal and click the Slack tile, or submit a Communication Access request to IT specifying your team name. Once provisioned, you will be automatically added to default department channels."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "t7wx0vxws",
+    "category": "Training",
+    "question": "How do I set up a Google Calendar to manage my individual work tasks?",
+    "answer": "Open Google Calendar using your company Google Workspace account, select 'Tasks' or create a secondary calendar via the '+' icon under 'Other calendars,' and configure default event notifications and working hours under Settings > General."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "xka1oq83l",
+    "category": "Software",
+    "question": "How do I update my personal profile information on the company intranet?",
+    "answer": "Log in to the company intranet, click your profile avatar in the top-right corner, and select 'Edit Profile.' Note that core fields like job title, department, and manager sync automatically from HR's system and must be updated through HR."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "7hi2b0jlw",
+    "category": "Account",
+    "question": "How do I request team access to a DBox project folder?",
+    "answer": "Submit an Account Access ticket listing the DBox folder path, the email addresses of team members needing access, and required permission levels (view or edit). Approval from the folder owner is required before IT grants access."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "gmeni3ax4",
+    "category": "Network",
+    "question": "What should we do if the entire office floor is experiencing intermittent slow internet?",
+    "answer": "Report the floor number, approximate start time, and whether both wired and Wi-Fi connections are affected to IT Network Support immediately. The network team will check local switches, access points, and bandwidth utilization on-site."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "aacw7k9cy",
+    "category": "Software",
+    "question": "How do I request a license for Adobe Creative Cloud (CC) Suite?",
+    "answer": "Submit a Software Access request through the IT Portal with business justification and manager approval. Once approved, IT will assign an Adobe CC license to your company email and send installation instructions."
+  },
+  {
+    "source": "ITSupportDataset",
+    "record_id": "gkytppr0s",
+    "category": "Network",
+	"question": "How do I fix a device that cannot connect to the corporate Wi-Fi network?",
+	"answer": "Select 'Forget Network' on the corporate Wi-Fi profile, toggle Wi-Fi off and back on, and reconnect using your current corporate username and password. Ensure you accept the network security certificate when prompted, or contact IT if your device certificate has expired."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "mv9kgzmqh",
+	"category": "Software",
+	"question": "How do I get access to the Jira Dashboard as a new employee?",
+	"answer": "Check if the Jira tile is available in your company SSO dashboard. If you do not have access yet, ask your manager or onboarding buddy to submit a Software Access ticket with your role and team details."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "orxom500k",
+	"category": "Network",
+	"question": "How can a department request access to a shared network drive?",
+	"answer": "Have the department lead submit a Network Drive Access request specifying the shared drive name, the Active Directory group or user list, and the effective date. IT will configure read/write permissions once approved."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "2odolt3km",
+	"category": "Software",
+	"question": "Why am I seeing an 'Access Denied' error in Adobe Photoshop or Illustrator after a license update?",
+	"answer": "Open the Adobe Creative Cloud desktop app, sign out of your account, and sign back in using your company Enterprise ID (SSO). If your account was previously linked to a personal email or still shows 'Access Denied,' contact IT to verify your Adobe Admin Console entitlement."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "fnvia712j",
+	"category": "Account",
+	"question": "What should I do if I receive a permission error when trying to log into Salesforce (SFDC)?",
+	"answer": "Confirm you are logging in via the corporate SSO portal rather than a direct password login. If you still see a permissions error, submit a ticket with a screenshot of the message and your sales manager's approval so IT can assign the proper Salesforce profile."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "ky6gqsgnr",
+	"category": "Software",
+	"question": "What should I do if I notice intermittent data loss or sync discrepancies in a cloud application?",
+	"answer": "Stop making concurrent edits across multiple devices, check the application's version history or trash/recovery folder, and note the exact records affected. Contact IT immediately so they can review sync logs and restore missing data from backups."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "cvf932pt2",
+	"category": "Account",
+	"question": "Why are project management features unavailable in my AcmeCollab account?",
+	"answer": "Your account may have been provisioned with basic viewer permissions instead of a full project member role. Submit an Account Access ticket to IT requesting an upgrade to your AcmeCollab role permissions."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "w163exwly",
+	"category": "RemoteWork",
+	"question": "How do I connect to the company Remote Desktop for the first time?",
+	"answer": "First connect to the corporate VPN, then open the Remote Desktop Connection app on your device. Enter the host machine name or IP address provided by IT and sign in using your corporate domain credentials."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "rq9cpafv3",
+	"category": "Network",
+	"question": "How can I troubleshoot a slow internet connection on my company-issued laptop?",
+	"answer": "1. Restart your laptop and home/office router. 2. Install any pending operating system updates. 3. Close bandwidth-heavy background apps or cloud sync tools. 4. Test on a different network (such as a mobile hotspot) to isolate whether the issue is local to your Wi-Fi or your laptop, and contact IT if it persists."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "hi50xah0r",
+	"category": "Account",
+	"question": "How do I request access to the SF Platform?",
+	"answer": "Submit an Account Access request in the IT Support Portal stating your role and manager's name for approval. IT will provision your SF account and notify you once active."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "ngvy8khs5",
+	"category": "Network",
+	"question": "What steps should I take if slow internet persists on my desktop even after restarting the computer and router?",
+	"answer": "Check your Ethernet cable connection, run a speed test, and check Task Manager / Activity Monitor to see if a background process is saturating your network. Contact IT Support with your speed test results so they can inspect your network adapter settings and DNS configuration."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "ejw6honqh",
+	"category": "Security",
+	"question": "How do I report a suspected phishing email in my company inbox?",
+	"answer": "Do not click any links, download attachments, or reply to the sender. Click the 'Report Phishing' button in your email client toolbar, or forward the email as an attachment to security@acme.co and delete it from your inbox."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "v8dysfnx0",
+	"category": "Software",
+	"question": "How do I check the status or details of a workstation firewall configuration request?",
+	"answer": "Log into the IT Support Portal and navigate to 'My Requests' using your request ID (e.g., FW-WS-2023) to view current approval status, scheduled execution time, and technician notes."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "jfawebid6",
+	"category": "Software",
+	"question": "What should I do if a new Google Calendar is not syncing with the company-wide scheduling system?",
+	"answer": "Verify that the calendar's visibility settings allow free/busy sharing and that the scheduling integration service account has been granted 'Make changes to events' permission. If sync still fails, contact IT to re-authorize the calendar API connector."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "w41gfxeb2",
+	"category": "Software",
+	"question": "How can I restore critical project files that were accidentally deleted?",
+	"answer": "First check your local Recycle Bin/Trash and the cloud drive's 'Trash' or 'Version History' folder, where files are retained for 30 days. If the files are permanently deleted, immediately submit a High-Priority Data Restoration ticket with the exact folder path and deletion timestamp so IT can recover them from system backups."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "0k8ro1kdx",
+	"category": "Software",
+	"question": "Why are virtual backgrounds failing to load in my video conferencing software?",
+	"answer": "Ensure hardware acceleration is enabled in your video conferencing app's video settings, update the app to the latest version, and check that your graphics drivers are up to date. If your workstation lacks driver admin rights, contact IT to update the graphics driver."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "hmth9114b",
+	"category": "Software",
+	"question": "What should I do if a critical software update fails to install due to registry or system errors?",
+	"answer": "Restart your workstation and try running the installer from the company Software Center/Portal rather than a standalone file. If it still fails due to corrupted registry entries, contact IT Support so a technician can repair the installation package remotely."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "7dcfxsag7",
+	"category": "Network",
+	"question": "How can I fix persistent intermittent drops during Remote Desktop sessions?",
+	"answer": "Disable UDP transport if your network is unstable, verify your VPN connection is not dropping packets, and ensure your laptop's power settings do not put the network adapter to sleep. Contact IT Network Support if firewall or session timeout rules need adjustment."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "s4919bn8c",
+	"category": "Software",
+	"question": "Why am I unable to access an internal database despite having an active account?",
+	"answer": "Internal databases use Role-Based Access Control (RBAC) and require specific security group memberships. Submit a ticket specifying the database name, environment (prod/staging), and required read/write role along with data-owner approval."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "ng61hwqba",
+	"category": "Account",
+	"question": "How do I set up Multi-Factor Authentication (MFA) for my company email account?",
+	"answer": "Log into the company SSO Security Settings portal on your computer, select 'Add Sign-in Method,' and choose an authenticator app (such as Microsoft Authenticator or Google Authenticator). Scan the displayed QR code with your phone and enter the 6-digit verification code to complete setup."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "jqe2pb7of",
+	"category": "Communication",
+	"question": "How do I get added to private or department Slack channels?",
+	"answer": "For public channels, click 'Channels' > 'Browse channels' in Slack to join directly. For private channels, ask a current member or channel owner to add you, or submit an IT request with your manager's confirmation."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "uvsiwf9kz",
+	"category": "Software",
+	"question": "What should I do if Adobe Illustrator and InDesign are not listed in the self-service software portal?",
+	"answer": "Licensed Adobe applications only appear in the software portal after a license is assigned to your account. Submit a Software Access request with manager approval; once provisioned, restart the Adobe Creative Cloud app to install Illustrator and InDesign."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "wgb8znxg0",
+	"category": "Communication",
+	"question": "How do I configure my company email on a new mobile device?",
+	"answer": "Download the company-approved mobile mail app (e.g., Gmail or Microsoft Outlook) and enroll your device in Mobile Device Management (MDM) if prompted. Sign in using your corporate email address and complete SSO and MFA verification to sync your inbox."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "9wkuwgdlj",
+	"category": "Communication",
+	"question": "How do I request Zoom Meeting Host permissions for an upcoming event?",
+	"answer": "Submit a Communication Software request at least 24 hours before your meeting with the meeting date, expected participant count, and reason for host licensing. IT will temporarily or permanently upgrade your Zoom account from Basic to Licensed Host."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "qsaltut8o",
+	"category": "Software",
+	"question": "What should I do when automated backup software fails to complete scheduled backups?",
+	"answer": "Verify that your device remains powered on and connected to the network during the scheduled backup window, and check that your backup destination has sufficient free storage. If failures continue, contact IT to inspect backup service permissions and agent logs."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "6l81v8qok",
+	"category": "Network",
+	"question": "Why can't I connect to a virtual machine (VM) instance in our cloud environment?",
+	"answer": "Ensure you are connected to the corporate VPN, as cloud VMs restrict SSH/RDP ports to corporate IP ranges via Network Security Groups. If you are on VPN and still blocked, submit a Network Security ticket with the VM instance ID and your current IP address."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "4ya94xs9y",
+	"category": "Security",
+	"question": "How do I resolve digital certificate authentication errors for secure/encrypted email?",
+	"answer": "Verify that your S/MIME personal security certificate has not expired in your email client's Trust Center / Certificate Manager. If the certificate is expired or missing, contact IT Security to reissue and install a new signing/encryption certificate."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "on9k2c52p",
+	"category": "Software",
+	"question": "How do I set up automated data backups using company-approved software?",
+	"answer": "Open the company-approved backup client installed on your workstation, sign in with your corporate credentials, select the folders you want protected (such as Desktop and Documents), and choose a daily backup schedule."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "7rh5ne450",
+	"category": "Hardware",
+	"question": "How do I connect and configure multiple monitors on my workstation?",
+	"answer": "Connect each monitor to your docking station or laptop video ports using HDMI, DisplayPort, or USB-C cables. Right-click your desktop, select 'Display settings' (Windows) or 'Displays' (macOS), choose 'Extend these displays,' and drag the screen icons to match their physical arrangement."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "vk3ingxil",
+	"category": "Software",
+	"question": "How do I restore data from a backup using company-approved backup software?",
+	"answer": "Open the backup software console, select 'Restore,' browse to the backup snapshot date containing your files, and choose a destination folder. Because automated restoration is restricted for data safety, contact IT Data Management if you need assistance executing a recovery."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "4xbchwyli",
+	"category": "Software",
+	"question": "What should I do if I cannot access InternalAppX due to authentication or API errors?",
+	"answer": "Clear your browser session cookies, log out of SSO completely, and log back in to refresh your authentication token. If the error continues, submit a ticket with the exact error code and timestamp so IT can inspect the API gateway logs."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "kqzbzny9x",
+	"category": "Security",
+	"question": "How do I set up Multi-Factor Authentication (MFA) for accessing the company VPN?",
+	"answer": "Ensure your corporate MFA authenticator app is already registered in your SSO profile. When connecting to the corporate VPN client, enter your standard corporate password and approve the push notification or enter the 6-digit OTP code from your authenticator app."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "4t7a56z0d",
+	"category": "Software",
+	"question": "What should I do when data replication fails intermittently in our software-defined storage (SDS) system?",
+	"answer": "Check network latency between storage nodes and ensure no disks are reporting health warnings or capacity thresholds. Escalate the issue to IT Infrastructure with the cluster logs so engineers can inspect replication policies and node hardware."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "ingsgdimf",
+	"category": "Account",
+	"question": "How do I request access to company GitHub repositories?",
+	"answer": "Submit an Account Access request in the IT Portal with your GitHub username, the repository names, required permission level (Read, Write, or Admin), and approval from the repository maintainer or engineering manager."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "1exm9vdsi",
+	"category": "Software",
+	"question": "Why are Google Calendar sharing permissions not syncing properly with external clients?",
+	"answer": "External sharing may be restricted by organization-wide Google Workspace policies (such as limiting external users to 'Free/Busy' view only). Contact IT Support to confirm external sharing permissions for your department or share a booking page link instead."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "nhz419gih",
+	"category": "Security",
+	"question": "How do I enable Multi-Factor Authentication (MFA) for the company's cloud storage service?",
+	"answer": "Because our cloud storage service uses company Single Sign-On (SSO), enabling MFA on your main corporate SSO account automatically protects your cloud storage access. Visit your SSO Security Settings page to verify MFA is active."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "6qxzkta3q",
+	"category": "Network",
+	"question": "Why do I get an 'Access Denied' error when mapping a shared network drive despite having permissions?",
+	"answer": "Cached Windows credentials or an expired Kerberos ticket often cause 'Access Denied' errors after a password change. Disconnect any stale mapped drives, clear saved network entries in Windows Credential Manager, reconnect to VPN, and remap the drive."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "96xv441y5",
+	"category": "Security",
+	"question": "How do I set up Multi-Factor Authentication for our project management software?",
+	"answer": "Log in via the corporate SSO portal to use your existing organization-wide MFA. If the tool uses a standalone login, open its Account Security settings, enable Two-Factor Authentication (2FA), and scan the QR code with your corporate authenticator app."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "q82kfaa3x",
+	"category": "Software",
+	"question": "How do I fix Google Calendar events duplicating across multiple user accounts?",
+	"answer": "Event duplication usually occurs when a third-party calendar app (like Apple Calendar or Outlook) is syncing the same Google Calendar via multiple protocols or delegated accounts. Remove duplicate calendar sync accounts on your mobile or desktop client and check Google Calendar sync settings."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "l9p6pnvxf",
+	"category": "Software",
+	"question": "How do I request Trello board access for new team members?",
+	"answer": "Board admins can invite team members directly using their company email addresses. If a new hire lacks a Trello workspace license, submit a Software Access request listing the users and board name."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "dg5tagyqt",
+	"category": "Software",
+	"question": "Why does Adobe Premiere Pro ask for admin rights or say I lack permissions when I open it?",
+	"answer": "This occurs when your Adobe Creative Cloud license is not yet linked to your account or your local installation requires elevated elevation rights. Submit a ticket to IT so they can verify your Adobe Admin Console entitlement and complete installation with admin credentials."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "4minv4wej",
+	"category": "Security",
+	"question": "How can we configure Multi-Factor Authentication (MFA) for legacy systems that don't natively support modern protocols?",
+	"answer": "Place the legacy application behind the corporate VPN or an SSO reverse-proxy gateway so users must authenticate with MFA before reaching the legacy system. Contact IT Security to evaluate proxy integration options."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "7tiogm37z",
+	"category": "Security",
+	"question": "How do I set up Multi-Factor Authentication (MFA) to access the company HR portal?",
+	"answer": "Sign in to the HR portal through the company SSO dashboard, which enforces your registered corporate MFA method. If prompted to enroll separately, follow the on-screen wizard to link your authenticator app."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "gsbql2au5",
+	"category": "Software",
+	"question": "How do I fix an OAuth token error preventing access to our cloud-based CRM?",
+	"answer": "Log out of the CRM completely, clear browser cookies for the CRM domain, and sign back in via SSO to generate a fresh OAuth token. If the error persists, report the error code to IT so they can check the CRM's OAuth app configuration."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "jp7in6v9s",
+	"category": "Network",
+	"question": "Why do I get 'Access Denied' when opening specific files on a shared network drive?",
+	"answer": "Even if you have access to the parent folder, individual subfolders or files may have inherited restricted permissions or may be locked by another user. Note the exact file path and contact IT to verify subfolder ACL permissions."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "dn74utk13",
+	"category": "Hardware",
+	"question": "What should I do if the biometric fingerprint scanner fails to recognize my fingerprint?",
+	"answer": "Clean the fingerprint sensor gently with a dry microfiber cloth, ensure your finger is clean and dry, and try re-enrolling your fingerprint in your device's sign-in settings. If the sensor still fails, schedule an in-person hardware check with IT Support."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "8ac6h0kwd",
+	"category": "Account",
+	"question": "How do I request access to the DBox File Sharing Service?",
+	"answer": "Submit an Account Access request through the IT Helpdesk portal specifying your department and business need. IT will provision your DBox account and send you an activation link."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "g5ox12x1v",
+	"category": "RemoteWork",
+	"question": "How do I set up and connect to the company VPN for remote work?",
+	"answer": "Open the pre-installed corporate VPN client from your system tray or Applications folder, select the nearest regional gateway, sign in with your corporate credentials, and approve your MFA prompt."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "z9uwss9bt",
+	"category": "Account",
+	"question": "How do I get access to a DBox Shared Workspace for a project?",
+	"answer": "Ask the workspace owner to invite your company email address, or submit an Account Access ticket with the workspace name and owner approval."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "wl2k7c69q",
+	"category": "Software",
+	"question": "How do I reset a forgotten password for the company's project management software?",
+	"answer": "If the software uses corporate SSO, reset your main corporate password via the SSO self-service portal. If it uses a local login, click 'Forgot Password' on the login screen to receive a password reset link at your work email."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "gsxpqf8no",
+	"category": "Network",
+	"question": "What information should I provide when reporting an access issue with an internal file server?",
+	"answer": "Provide the exact server path, the exact error message or screenshot, whether you are on office Wi-Fi or VPN, and whether teammates can access the same path so IT can quickly isolate group policy or permission issues."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "iiz5r1457",
+	"category": "Account",
+	"question": "How do I request access to Google Drive and Google Docs for a team campaign?",
+	"answer": "Request the Shared Drive owner to add your company email as a member, or submit an IT Account Access ticket specifying the Shared Drive name and required access level (Viewer, Commenter, or Content Manager)."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "njs5i3n7x",
+	"category": "Software",
+	"question": "How do I schedule automated data backups on my workstation?",
+	"answer": "Launch the company backup utility from your Start menu or Applications folder, go to 'Backup Schedule,' select 'Automatic / Daily,' and pick off-peak hours so backups run smoothly without slowing down your work."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "rhxsdvazi",
+	"category": "Hardware",
+	"question": "How do I troubleshoot a second monitor that intermittently goes black or fails to display?",
+	"answer": "Check that video and power cables are firmly seated at both the monitor and dock, try swapping to a different cable or port, and update your dock firmware and display drivers. If flickering continues, contact IT for a replacement cable or monitor."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "kit11236w",
+	"category": "Software",
+	"question": "What should I do if I encounter API rate-limiting errors in our cloud project management tool?",
+	"answer": "Avoid running rapid bulk exports or automated scripts during peak hours, and wait a few minutes for the rate-limit window to reset. If normal daily usage triggers rate limits, contact IT with the error details so they can review API quotas with the vendor."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "kuv8bhmdx",
+	"category": "Security",
+	"question": "Should I report a phishing email received on my personal email account to company IT?",
+	"answer": "If the phishing email impersonates our company, targets your work role, or was opened on a company-managed device, forward it as an attachment to security@acme.co so IT Security can block the sender and domain. Otherwise, mark it as spam/phishing within your personal email provider."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "iort40u54",
+	"category": "Software",
+	"question": "Why are encrypted emails failing to decrypt in my email client?",
+	"answer": "Encrypted messages require your private encryption key/certificate to be installed on the specific device you are using. Ensure you are viewing the email on your primary enrolled workstation with your S/MIME certificate active, or contact IT to restore your key backup."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "khwl645gs",
+	"category": "Software",
+	"question": "What should I do when automated software deployments fail intermittently?",
+	"answer": "Ensure your target machine is online, has sufficient free disk space, and is not pending a mandatory OS reboot. Share the deployment job ID and error log snippet with IT Engineering to debug script execution issues."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "f48mriuds",
+	"category": "Hardware",
+	"question": "How can I fix display resolution or detection issues when using multiple monitors?",
+	"answer": "Open Display Settings, click 'Detect' to force your OS to scan for connected screens, and set each monitor to its 'Recommended' native resolution. If one monitor still isn't detected, power-cycle the docking station by unplugging its power cable for 10 seconds."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "czsez4zif",
+	"category": "Training",
+	"question": "How do I create and manage a Google Calendar for a department-wide event?",
+	"answer": "Create a dedicated calendar via '+' > 'New calendar' in Google Calendar, share it with your department's Google Group so new members automatically see it, and enable event notifications or RSVP tracking on the event invite."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "tkgpedqfl",
+	"category": "Software",
+	"question": "How do I request department-specific tools like Marketing Analytics or Salesforce that weren't part of standard onboarding?",
+	"answer": "Submit a Software Access request via the IT Portal listing the new hire's name, email, start date, and the specific platforms needed. Manager or department-head approval is required for non-standard licensed tools."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "wdcdnajlb",
+	"category": "Account",
+	"question": "How can I get temporary access to a colleague's DBox folder during a project transition?",
+	"answer": "Have the folder owner or their manager submit an Account Access request authorizing temporary access to the specific project folder, including the start and end dates for the transition period."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "837o7vxbb",
+	"category": "Network",
+	"question": "Why can't I reach an internal company web application URL?",
+	"answer": "Confirm you are connected to the corporate network or VPN, as internal DNS records do not resolve on public internet connections. You can also flush your local DNS cache ('ipconfig /flushdns' on Windows) and try again before contacting IT Network Support."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "e91xtsiwv",
+	"category": "Software",
+	"question": "How can I verify that my automated data backup completed successfully?",
+	"answer": "Open the company backup software client and check the 'Status' or 'Backup History' tab for a green checkmark and the timestamp of the most recent completed snapshot. You can also browse the restore tree to verify recent files are listed."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "v94yqvwas",
+	"category": "Network",
+	"question": "What causes time synchronization issues across domain computers and how is it fixed?",
+	"answer": "System clock drift happens when devices cannot reach the domain controller's Network Time Protocol (NTP) server. Ensure your machine is connected to the corporate network/VPN and contact IT to run 'w32tm /resync' and verify domain NTP policies."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "7ynaifq7n",
+	"category": "Software",
+	"question": "How do I fix missing Google Calendar notifications on my mobile device?",
+	"answer": "Open your phone's Settings > Notifications > Calendar and ensure notifications are allowed, then open the Google Calendar app > Settings > General > 'Notify on this device' and verify your work account calendar sync is turned on."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "eg0yidc93",
+	"category": "Infrastructure",
+	"question": "What should I do if my Virtual Desktop Infrastructure (VDI) session keeps freezing intermittently?",
+	"answer": "Disconnect (do not log off) and reconnect to your VDI session to refresh the display stream, and verify your local internet connection has low latency. If freezing persists, contact IT Infrastructure with your VDI host ID so they can check CPU/RAM allocation and reset your session."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "b460j22lo",
+	"category": "Account",
+	"question": "How can a team lead request SF Sales Portal access for multiple team members at once?",
+	"answer": "Submit a single Account Access ticket listing the full names and company email addresses of all team members, their job titles, and the reference user whose permission level should be mirrored."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "m3x9hdi2v",
+	"category": "Software",
+	"question": "What should I do if the internal reporting tool times out or fails to load data?",
+	"answer": "Try narrowing your report date range or filter criteria to reduce query load, and test during off-peak hours. If the reporting tool continues timing out, submit a ticket with the report name and parameters so IT can optimize the underlying database query."
+	},
+	{
+	"source": "ITSupportDataset",
+	"record_id": "q5ogtpd3n",
+	"category": "Account",
+	"question": "How do I recover access to my Google Workspace email and calendar if I accidentally changed my account settings?",
+	"answer": "Try signing in through an incognito browser window at google.com using your corporate SSO credentials. If you are still locked out or settings are misconfigured, contact IT Support so an administrator can reset your workspace session and restore default settings."
+	}
+]
