@@ -1267,7 +1267,6 @@ def build_smartdesk_graph():
     graph.add_node("general_conversation_agent", general_conversation_agent)
     graph.add_node("collaboration_supervisor", collaboration_supervisor_node)
     graph.add_node("synthesizer", synthesizer_node)
-    graph.add_node("explicit_ticket", explicit_ticket_agent)
     graph.add_node("confirmation", _confirmation_agent)
     graph.add_node("ticket_status", ticket_status_agent)
     graph.add_node("other", clarification_node)
@@ -1278,7 +1277,7 @@ def build_smartdesk_graph():
     for worker in ("hr_policy_agent", "it_support_agent", "jira_agent", "ticket_creation_agent", "general_conversation_agent"):
         graph.add_edge(worker, "collaboration_supervisor")
     graph.add_edge("synthesizer", END)
-    for node in ("explicit_ticket", "confirmation", "ticket_status", "other"):
+    for node in ("confirmation", "ticket_status", "other"):
         graph.add_edge(node, END)
     # In-process LangGraph checkpointing. Redis conversation/HITL memory remains
     # authoritative for cross-process conversation persistence.

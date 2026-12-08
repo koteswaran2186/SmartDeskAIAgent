@@ -19,3 +19,14 @@ def test_supported_intent_routes_to_orchestrator(monkeypatch):
     """ Verify the supported intent routes to orchestrator behavior and its expected result. """
     monkeypatch.setattr("backend.graph._get_pending_ticket", lambda _cid: None)
     assert route_by_intent({"conversation_id": "c1", "intent": "knowledge"}) == "orchestrator"
+
+
+def test_graph_keeps_router_and_orchestrator_but_not_orphan_ticket_node():
+    """Router and orchestrator stay distinct; ticket preview remains a specialist helper."""
+    from backend.graph import build_smartdesk_graph
+
+    nodes = build_smartdesk_graph().get_graph().nodes
+    assert "__start__" in nodes
+    assert "orchestrator" in nodes
+    assert "explicit_ticket" not in nodes
+    assert "ticket_creation_agent" in nodes

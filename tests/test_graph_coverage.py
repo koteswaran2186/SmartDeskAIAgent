@@ -330,6 +330,18 @@ def test_run_impl_validation_and_debug(monkeypatch):
     monkeypatch.setattr(graph, "query_intent_chain", SimpleNamespace(invoke=lambda p: SimpleNamespace(intent="other")))
     monkeypatch.setattr(graph, "smartdesk_graph", SimpleNamespace(invoke=lambda state, config: {"response":{"type":"ok"}, "rag_result":{"sources":[{"excerpt":"x"}]}}))
     monkeypatch.setattr(graph, "_remember_assistant_response", lambda *a: None)
+    monkeypatch.setattr(
+        graph,
+        "context_manager",
+        SimpleNamespace(
+            prompt_context=lambda _c: {
+                "context_summary": "", "context_recent_turns": [], "active_task": "",
+                "current_intent": "other", "task_status": "idle", "collected_information": {},
+            },
+            update_context=lambda *_a, **_k: {},
+            record_result=lambda *_a, **_k: None,
+        ),
+    )
     monkeypatch.setattr(graph, "session_store", SimpleNamespace(checkpoint_thread_id=lambda c: "t"))
     monkeypatch.setattr(graph, "retrieval_budget", lambda n: __import__('contextlib').nullcontext())
     monkeypatch.setattr(graph, "tracing_context", lambda **k: __import__('contextlib').nullcontext())
