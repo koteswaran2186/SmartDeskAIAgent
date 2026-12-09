@@ -16,6 +16,9 @@ services:
     env_file:
       - .env
     environment:
+      - LANGSMITH_TRACING=true
+      - LANGSMITH_PROJECT=SmartDeskAIAgent
+      - LANGSMITH_ENDPOINT=https://api.smith.langchain.com
       - REDIS_URL=redis://redis:6379/0
       - REDIS_HOST=redis
       - REDIS_PORT=6379

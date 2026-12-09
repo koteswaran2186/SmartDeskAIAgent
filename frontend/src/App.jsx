@@ -112,14 +112,17 @@ function StatusBadge({ status, category }) {
 }
 
 /** Implement the TicketSelection operation used by this module. */
-function TicketSelection({ tickets }) {
+function TicketSelection({ tickets, onSelect }) {
   return (
     <div className="ticket-status-list">
       {tickets.map((ticket, index) => (
-        <div
+        <button
+          type="button"
           className="ticket-status-item"
-          style={ui.card}
+          style={{ ...ui.card, width: "100%", textAlign: "left", cursor: "pointer", color: "inherit", background: "transparent" }}
           key={ticket.key || ticket.id}
+          onClick={() => onSelect?.(ticket)}
+          aria-label={`View details for ${ticket.key || `ticket ${index + 1}`}`}
         >
           <div style={ui.row}>
             <div>
@@ -136,7 +139,7 @@ function TicketSelection({ tickets }) {
             Priority: {ticket.priority || "Not set"} · Created:{" "}
             {fmtDate(ticket.created)} · Updated: {fmtDate(ticket.updated)}
           </small>
-        </div>
+        </button>
       ))}
     </div>
   );
@@ -387,6 +390,13 @@ function AssistantContent({ payload }) {
               <option key={x}>{x}</option>
             ))}
           </select>
+          <label className="ticket-description-label">Labels (comma-separated)</label>
+          <input
+            className="ticket-description-edit"
+            value={labels}
+            onChange={(e) => setLabels(e.target.value)}
+            placeholder="e.g. IT, VPN, hardware"
+          />
           <p>
             <b>Category:</b> {payload.ticket_preview.category}
           </p>
@@ -458,9 +468,25 @@ function AssistantContent({ payload }) {
           </p>
         </div>
       )}
+      {payload?.type === "ticket_status" && Array.isArray(payload.tickets) && payload.tickets.length > 0 && (
+        <div className="ticket-results">
+          <h4>Matching Jira tickets ({payload.tickets.length})</h4>
+          <p>Select a ticket to view its latest status, description and support-team comments.</p>
+          <TicketSelection tickets={payload.tickets} onSelect={payload.onSelectTicket} />
+        </div>
+      )}
+      {payload?.type === "ticket_details" && payload.ticket && (
+        <TicketDetails ticket={payload.ticket} />
+      )}
       {payload?.type === "ticket_status_error" && (
         <div className="notice">
           <Activity size={16} /> {payload.message}
+        </div>
+      )}
+      {payload?.type === "escalation" && (
+        <div className="ticket-actions">
+          <button type="button" onClick={() => payload.onEscalationConsent?.(true)}>Yes, prepare a Jira ticket</button>
+          <button type="button" className="cancel-ticket" onClick={() => payload.onEscalationConsent?.(false)}>No, cancel</button>
         </div>
       )}
       {payload?.type === "request_email" && (
@@ -543,7 +569,6 @@ export default function App() {
     site_name: null,
   });
   const [input, setInput] = useState("");
-  const intent = "knowledge";
   const [conversationId] = useState(newConversationId);
   const [messages, setMessages] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -628,13 +653,13 @@ export default function App() {
     if (!message || busy) return;
 
 /** Implement the userMessage operation used by this module. */
-    const userMessage = { role: "user", text: message, intent };
+    const userMessage = { role: "user", text: message, intent: "auto" };
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
     setBusy(true);
     setApiError("");
 
-    await callChat({ message, intent, confirm_ticket: null });
+    await callChat({ message, confirm_ticket: null });
   }
 
   async function callChat({
@@ -770,6 +795,17 @@ export default function App() {
             intent: "ticket_status",
           });
       }
+      if (data.type === "ticket_status") {
+        payload.onSelectTicket = (ticket) => callChat({
+          message: `Show details and comments for ${ticket.key}`,
+          intent: "ticket_status",
+        });
+      }
+      if (data.type === "escalation") {
+        payload.onEscalationConsent = (approved) => callChat({
+          message: approved ? "yes" : "no",
+        });
+      }
       setMessages((prev) => {
         const createdMessage = { role: "assistant", payload };
         // A disconnected/expired Jira session invalidates any ticket preview.
@@ -825,22 +861,13 @@ export default function App() {
       setBusy(false);
     }
   }
-  const examples =
-    intent === "knowledge"
-      ? [
+  const examples = [
           "How do I reset my password?",
           "What is the leave policy?",
           "How do I claim reimbursement?",
-        ]
-      : intent === "create_ticket"
-        ? ["My laptop is not starting", "VPN is not connecting"]
-        : intent === "ticket_status"
-          ? [
-              "Is there a Jira ticket for VPN not connecting?",
-              "List all tickets for employee@example.com",
-              "Show my open tickets",
-            ]
-          : ["Hello", "I need help"];
+    "Show my Jira tickets",
+    "What is the status of SD-123?",
+  ];
 
   if (authLoading) {
     return <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>Loading employee session…</div>;

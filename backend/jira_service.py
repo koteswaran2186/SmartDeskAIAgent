@@ -161,8 +161,11 @@ def create_ticket(
     email_field = _employee_email_field()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", employee_email):
         raise ValueError("A valid employee email address is required.")
-    if priority not in {"Low", "Medium", "High", "Highest"}:
-        raise ValueError("Unsupported priority")
+    # The employee-facing UI uses "Critical"; Jira Cloud standard priorities
+    # commonly expose the equivalent as "Highest". Normalize at the API boundary.
+    priority = {"Critical": "Highest"}.get(str(priority).strip(), str(priority).strip())
+    if priority not in {"Lowest", "Low", "Medium", "High", "Highest"}:
+        raise ValueError("Unsupported priority. Use Lowest, Low, Medium, High, Highest, or Critical.")
 
     site_url = session.get("site_url", "").rstrip("/")
     project = os.getenv("JIRA_PROJECT_KEY", "").strip()

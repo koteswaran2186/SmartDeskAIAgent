@@ -84,3 +84,18 @@ def test_format_issue_handles_missing_fields(monkeypatch):
     assert result["status"] == "Unknown"
     assert result["assignee"] is None
     assert result["url"] == "https://jira.example/browse/SD-3"
+
+
+def test_critical_priority_maps_to_jira_highest(monkeypatch):
+    """Critical is the UI term; Jira receives its standard Highest priority."""
+    monkeypatch.setenv("JIRA_EMAIL_FIELD", "customfield_10044")
+    monkeypatch.setenv("JIRA_PROJECT_KEY", "SD")
+    monkeypatch.setattr(jira, "_resolve_issue_type", lambda *_a: {"id": "1", "name": "Task"})
+    captured = {}
+    monkeypatch.setattr(
+        jira.requests,
+        "post",
+        lambda *_a, **kw: captured.update(kw) or SimpleNamespace(ok=True, json=lambda: {"id": "2", "key": "SD-2"}),
+    )
+    jira.create_ticket(SESSION, summary="Urgent access issue", description="Access blocked", employee_email="employee@example.com", priority="Critical")
+    assert captured["json"]["fields"]["priority"] == {"name": "Highest"}

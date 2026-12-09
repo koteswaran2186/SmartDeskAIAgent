@@ -106,6 +106,38 @@ def _explain_ticket_data(question: str, data: Any) -> str:
 
 # Ticket HITL state remains separate; conversation memory is stored in Redis.
 _SESSION_MAX_MESSAGES = int(os.getenv("SMARTDESK_SESSION_MAX_MESSAGES", "12"))
+
+
+def _is_affirmative_escalation_reply(message: str) -> bool:
+    """Recognize concise natural-language approvals for a pending escalation."""
+    return bool(re.fullmatch(
+        r"\s*(?:yes(?:\s*,?\s*please)?|y|sure|please do|go ahead|create it|raise it|submit it)[!.\s]*",
+        message or "",
+        re.IGNORECASE,
+    ))
+
+
+_INSUFFICIENT_RETRIEVAL_STATUSES = {
+    "no_retrieved_documents",
+    "below_confidence_threshold",
+    "insufficient_evidence",
+}
+
+
+def _is_negative_ticket_reply(message: str) -> bool:
+    """Recognize an explicit rejection/cancellation of a pending ticket preview."""
+    return bool(re.fullmatch(
+        r"\s*(?:no|n|nope)(?:\s*[,;.-]\s*|\s+)(?:cancel(?:\s+it)?|reject(?:\s+it)?|don't\s+create|do\s+not\s+create|not\s+now)[!.\s]*|"
+        r"\s*(?:no|n|nope|cancel(?:\s+it)?|reject(?:\s+it)?|don't\s+create|do\s+not\s+create|not\s+now)[!.\s]*",
+        message or "",
+        re.IGNORECASE,
+    ))
+
+
+
+def _clear_ticket_workflow(conversation_id: str) -> None:
+    """Clear transient escalation/ticket-action state without deleting chat or auth data."""
+    _clear_pending_ticket(conversation_id)
 _EMAIL_PATTERN = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
 _HISTORY_LOOKUP_PATTERN = re.compile(
     r"\b(?:what\s+(?:(?:did|have)\s+i\s+ask(?:ed)?|are\s+the)\b.{0,70}"
@@ -360,8 +392,6 @@ def _prepare_ticket(
     }
     if not pending["summary"] or not pending["description"]:
         raise ValueError("The ticket draft did not contain a summary and description")
-    if not pending["summary"] or not pending["description"]:
-        raise ValueError("The ticket draft did not contain a summary and description")
     _set_pending_ticket(conversation_id, pending)
     return _preview_payload(conversation_id, pending)
 
@@ -437,11 +467,27 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
     """ Manage the human-confirmation step for a prepared Jira ticket before any ticket is created. """
     logger.info("Inside of _confirmation_agent")
     conversation_id = state["conversation_id"]
+    decision = state.get("confirm_ticket")
+    pending = _get_pending_ticket(conversation_id)
+
+    # A cancellation is authoritative and must be handled before any cached
+    # completed-ticket response can be replayed from Redis/checkpoint state.
+    if decision is False:
+        response = {
+            "type": "ticket_cancelled",
+            "requires_confirmation": False,
+            "message": "Ticket creation has been cancelled. No Jira ticket was created.",
+        }
+        _clear_ticket_workflow(conversation_id)
+        # Keep a short-lived cancellation response for idempotent retries; it
+        # cannot be mistaken for a successful or duplicate Jira result.
+        _set_completed_ticket(conversation_id, response)
+        return {"response": response}
+
     completed_response = _get_completed_ticket(conversation_id)
     if completed_response:
         return {"response": completed_response}
 
-    pending = _get_pending_ticket(conversation_id)
     if not pending:
         return {
             "response": {
@@ -449,7 +495,6 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
                 "message": "There is no pending ticket to confirm. Please submit your question again.",
             }
         }
-    decision = state.get("confirm_ticket")
     if pending.get("creating"):
         return {
             "response": {
@@ -468,14 +513,6 @@ def _confirmation_agent(state: SmartDeskState) -> dict:
     if description_override:
         pending["description"] = description_override
 
-    if decision is False:
-        response = {
-            "type": "ticket_cancelled",
-            "requires_confirmation": False,
-            "message": "The ticket request has been cancelled. No Jira ticket was created.",
-        }
-        _set_completed_ticket(conversation_id, response)
-        return {"response": response}
     if decision is not True:
         return {"response": _preview_payload(conversation_id, pending)}
     # Validate every required field on the server as well as in the UI.
@@ -855,6 +892,32 @@ def orchestrator_node(state: SmartDeskState):
     # Greetings are the only messages allowed to reach the general-conversation agent.
     # Bypass the LLM router so it cannot reinterpret unrelated requests as casual chat.
     logger.info("Inside of orchestrator_node")
+    if state.get("intent") == "create_ticket":
+        task = type("TicketPreviewTask", (), {
+            "agent": "ticket_creation_agent",
+            "task": state.get("message", ""),
+        })()
+        return Command(
+            update={"selected_agents": [task.agent], "agent_results": [], "agent_errors": [], "collaboration_round": 0},
+            goto=[Send(task.agent, {
+                "conversation_id": state.get("conversation_id"),
+                "message": state.get("message", ""),
+                "employee_email": state.get("employee_email"),
+                "jira_session": state.get("jira_session"),
+                "conversation_history": state.get("conversation_history", []),
+                "last_ticket_key": state.get("last_ticket_key"),
+                "active_issue_context": state.get("active_issue_context", ""),
+                "context_summary": state.get("context_summary", ""),
+                "context_recent_turns": state.get("context_recent_turns", []),
+                "active_task": state.get("active_task", ""),
+                "current_intent": "create_ticket",
+                "task_status": "awaiting_confirmation",
+                "collected_information": state.get("collected_information", {}),
+                "ticket_fields": state.get("ticket_fields"),
+                "task_description": task.task,
+            })],
+        )
+
     if state.get("intent") == "greeting":
         task = type("GreetingTask", (), {
             "agent": "general_conversation_agent",
@@ -1005,6 +1068,7 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
     ]
     tools_by_name = {item.name: item for item in agent_tools}
     collected_sources: list[dict[str, Any]] = []
+    knowledge_result: dict[str, Any] = {}
     last_content = ""
     for _ in range(4):
         try:
@@ -1034,6 +1098,18 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
                                 for source in parsed_output.get("sources", []) or []:
                                     if source not in collected_sources and len(collected_sources) < 3:
                                         collected_sources.append(source)
+                                retrieval_status = parsed_output.get("retrieval_status")
+                                if retrieval_status in _INSUFFICIENT_RETRIEVAL_STATUSES:
+                                    # Preserve all explicit RAG insufficient-evidence states,
+                                    # including early exits before grounded LLM generation.
+                                    knowledge_result = {
+                                        "retrieval_status": retrieval_status,
+                                        "escalate": True,
+                                    }
+                                elif retrieval_status == "generation_failed":
+                                    knowledge_result = {"retrieval_status": "generation_failed"}
+                                elif parsed_output.get("retrieval_status") == "grounded_answer":
+                                    knowledge_result = {"retrieval_status": "grounded_answer", "escalate": False}
                         except (ValueError, TypeError):
                             pass
                 except Exception:
@@ -1052,7 +1128,7 @@ def _run_tool_agent(agent_name: str, state: SmartDeskState, agent_tools: list[An
         except Exception:
             logger.exception("Specialist final LLM response unavailable: %s", agent_name)
             last_content = "I'm temporarily unable to generate a response because the AI service is unavailable. Please try again shortly."
-    return {"answer": last_content, "sources": collected_sources}
+    return {"answer": last_content, "sources": collected_sources, **knowledge_result}
 
 
 def hr_policy_agent(state: SmartDeskState) -> dict:
@@ -1172,6 +1248,39 @@ def synthesizer_node(state: SmartDeskState) -> dict:
                 "message": "No specialist agent returned a result. Please try again."
             }
         }
+
+    # Escalate only when a successful RAG generation explicitly says the
+    # retrieved evidence is insufficient. A retrieval/LLM service failure is
+    # reported as an error and must never be mislabeled as missing knowledge.
+    knowledge_results = [r for r in results if r.get("retrieval_status")]
+    insufficient = any(
+        r.get("retrieval_status") in _INSUFFICIENT_RETRIEVAL_STATUSES
+        for r in knowledge_results
+    )
+    grounded = any(r.get("retrieval_status") == "grounded_answer" for r in knowledge_results)
+    generation_failed = any(r.get("retrieval_status") == "generation_failed" for r in knowledge_results)
+    if insufficient and not grounded and not generation_failed:
+        conversation_id = state.get("conversation_id", "")
+        pending = {
+            "original_query": state.get("message", ""),
+            "created_at": time.time(),
+            "category": "IT" if any(r.get("agent") == "it_support_agent" for r in results) else "HR",
+        }
+        session_store.update(conversation_id, lambda memory: {**memory, "pending_escalation": pending})
+        return {"response": {
+            "type": "escalation",
+            "answer": "I don't have enough information in the approved knowledge base to answer this reliably.",
+            "message": "Would you like me to prepare a Jira support ticket for this issue? Reply yes to continue or no to cancel.",
+            "requires_consent": True,
+            "category": pending["category"],
+        }}
+
+    if generation_failed and not grounded:
+        return {"response": {
+            "type": "service_error",
+            "answer": "I found potentially relevant information, but the answer-generation service is temporarily unavailable. Please try again shortly.",
+            "message": "Your question has not been treated as an escalation because the knowledge service did not complete successfully.",
+        }}
 
     sources = []
     for result in results:
@@ -1313,10 +1422,50 @@ def _run_smartdesk_graph_impl(
 
     # A confirmation/cancellation or a follow-up to a pending preview must
     # continue its existing HITL workflow without reclassifying the message.
-    has_pending_ticket = _get_pending_ticket(conversation_id) is not None
+    pending_ticket = _get_pending_ticket(conversation_id)
+    has_pending_ticket = pending_ticket is not None
+    # A plain-text rejection of an already displayed preview is equivalent to
+    # clicking Cancel. End the workflow here; do not resume the graph or call Jira.
+    if has_pending_ticket and confirm_ticket is None and _is_negative_ticket_reply(message):
+        _clear_ticket_workflow(conversation_id)
+        response = {
+            "type": "ticket_cancelled",
+            "requires_confirmation": False,
+            "message": "Ticket creation has been cancelled. No Jira ticket was created.",
+        }
+        _remember_assistant_response(conversation_id, response, employee_id, message)
+        return response
+
+    pending_escalation = (session_store.get(conversation_id) or {}).get("pending_escalation")
+    if isinstance(pending_escalation, dict) and confirm_ticket is None and not has_pending_ticket:
+        affirmative = _is_affirmative_escalation_reply(message)
+        negative = bool(re.fullmatch(r"\s*(?:no|n|cancel|not now|don't|do not)[!.\s]*", message, re.I))
+        if negative:
+            session_store.update(conversation_id, lambda memory: {**memory} if memory.pop("pending_escalation", None) else memory)
+            response = {"type": "escalation_declined", "answer": "No ticket has been created.", "message": "Understood. I have cancelled the escalation."}
+            _remember_assistant_response(conversation_id, response, employee_id, message)
+            return response
+        if time.time() - float(pending_escalation.get("created_at", 0)) > 1800:
+            session_store.update(conversation_id, lambda memory: {**memory} if memory.pop("pending_escalation", None) else memory)
+            pending_escalation = None
+        if pending_escalation and affirmative:
+            original_query = str(pending_escalation.get("original_query") or message)
+            def accept_escalation(memory: dict[str, Any]) -> dict[str, Any]:
+                memory.pop("pending_escalation", None)
+                # A previous completed Jira result must never replace the preview
+                # for this newly accepted escalation.
+                memory.pop("completed_ticket", None)
+                memory.pop("pending_ticket", None)
+                return memory
+
+            session_store.update(conversation_id, accept_escalation)
+            message = f"Please create a support ticket for this issue: {original_query}"
+            intent = "create_ticket"
+        elif pending_escalation:
+            return {"type": "escalation", "answer": "I can prepare a Jira ticket if you approve.", "message": "Please reply yes to create a ticket or no to cancel.", "requires_consent": True}
     effective_intent = intent
     prior_employee_history: list[dict[str, Any]] = []
-    if confirm_ticket is None and not has_pending_ticket:
+    if confirm_ticket is None and not has_pending_ticket and intent != "create_ticket":
         # Input guards run before any routing LLM, RAG call, ticket draft, or Jira tool.
         blocked = check_input(message)
         if blocked:

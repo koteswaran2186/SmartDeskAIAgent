@@ -195,7 +195,6 @@ def jira_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-    error_description: str | None = None,
 ):
     """ Handle the Atlassian OAuth redirect and complete Jira account connection. """
     logger.info("Inside of jira_callback")

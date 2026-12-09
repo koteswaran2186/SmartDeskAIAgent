@@ -342,7 +342,7 @@ def test_run_impl_validation_and_debug(monkeypatch):
             record_result=lambda *_a, **_k: None,
         ),
     )
-    monkeypatch.setattr(graph, "session_store", SimpleNamespace(checkpoint_thread_id=lambda c: "t"))
+    monkeypatch.setattr(graph, "session_store", SimpleNamespace(checkpoint_thread_id=lambda c: "t",get=lambda c: {},update=lambda c, updater: updater({}),))
     monkeypatch.setattr(graph, "retrieval_budget", lambda n: __import__('contextlib').nullcontext())
     monkeypatch.setattr(graph, "tracing_context", lambda **k: __import__('contextlib').nullcontext())
     result = graph._run_smartdesk_graph_impl(conversation_id="c", message="hello", return_debug=True)

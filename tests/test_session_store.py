@@ -1,12 +1,11 @@
 """Focused tests for Redis session persistence and HITL ticket state."""
+from types import SimpleNamespace
 import json
 import time
-
+from types import SimpleNamespace
 import pytest
 from redis.exceptions import RedisError
-
 from backend import session_store as store_module
-
 
 class FakeLock:
     """ Implement the FakeLock operation used by this module. """
@@ -175,3 +174,58 @@ def test_pending_ticket_expiry_clears_pending(monkeypatch):
     monkeypatch.setattr(store_module, "session_store", Memory())
     assert store_module._get_pending_ticket("c1") is None
     assert "pending_ticket" not in state
+
+def test_session_store_remaining_branches(monkeypatch):
+    store = store_module.RedisSessionStore()
+
+    monkeypatch.setattr(
+        store,
+        "client",
+        SimpleNamespace(
+            get=lambda _k: json.dumps(
+                {"completed_ticket": {"response": {"type": "ticket_created"}, "completed_at": 0}}
+            ),
+            expire=lambda *_a: True,
+        ),
+    )
+    monkeypatch.setattr(store_module, "session_store", store)
+    assert store_module._get_completed_ticket("expired-cid") is None
+
+    with pytest.raises(ValueError):
+        store_module.RedisSessionStore.checkpoint_thread_id("   ")
+
+    class _FlakyLock:
+        def acquire(self):
+            return True
+
+        def release(self):
+            raise RedisError("lock expired")
+
+    data: dict[str, str] = {}
+    monkeypatch.setattr(
+        store,
+        "client",
+        SimpleNamespace(
+            lock=lambda *_a, **_kw: _FlakyLock(),
+            get=lambda k: data.get(k),
+            set=lambda k, v, ex=None: data.__setitem__(k, v),
+        ),
+    )
+    updated = store.update("cid-1", lambda mem: {**mem, "flag": True})
+    assert updated["flag"] is True
+
+    lock_sentinel = object()
+    seen = {}
+    monkeypatch.setattr(
+        store,
+        "client",
+        SimpleNamespace(
+            lock=lambda name, timeout=None, blocking_timeout=None: seen.update(
+                {"name": name, "timeout": timeout, "blocking_timeout": blocking_timeout}
+            )
+            or lock_sentinel
+        ),
+    )
+    assert store.jira_refresh_lock("sess-1") is lock_sentinel
+    assert seen["name"].endswith("sess-1:refresh-lock")
+    assert time.time() > 0

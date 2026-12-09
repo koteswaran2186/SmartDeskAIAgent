@@ -55,8 +55,19 @@ def _clear_pending_ticket(conversation_id: str) -> None:
     """ Internal helper that supports the clear pending ticket operation. """
     logger.info("Inside of _clear_pending_ticket")
     def update(memory: dict[str, Any]) -> dict[str, Any]:
-        """ Write or update a serialized session/checkpoint value in Redis. """
-        memory.pop("pending_ticket", None)
+        """Atomically clear transient ticket/escalation state, preserving chat and auth."""
+        for key in (
+            "pending_ticket",
+            "pending_escalation",
+            "completed_ticket",
+            "duplicate_ticket",
+            "ticket_key",
+            "ticket_result",
+            "jira_result",
+            "ticket_creation_result",
+            "last_ticket_key",
+        ):
+            memory.pop(key, None)
         return memory
 
     session_store.update(conversation_id, update)
