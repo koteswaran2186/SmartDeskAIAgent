@@ -28,8 +28,7 @@ function readResponse(payload) {
     payload?.response?.answer ||
         JSON.stringify(payload, null, 2);
 
-  // Keep source metadata in the API for RAG/debugging, but do not expose
-  // internal document names and source IDs in the employee-facing answer.
+  // Source metadata is rendered separately as readable citations below.
   return String(response).replace(/\s*\[Source:\s*[^\]]+\]/gi, "").trim();
 }
 
@@ -275,6 +274,21 @@ function AssistantContent({ payload }) {
     <div className="assistant-content">
       {answer?.trim() && (
         <p className="answer-text">{answer.trim()}</p>
+      )}
+      {Array.isArray(payload?.sources) && payload.sources.length > 0 && !payload?.escalate && (
+        <section className="answer-sources" aria-label="Knowledge sources" style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid rgba(128,128,128,.25)" }}>
+          <strong style={{ fontSize: 12 }}>Sources</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 20 }}>
+            {[...new Map(payload.sources.map((source) => {
+              const label = `${source.display_source || source.source || "Employee Knowledge Base"}${source.category && source.category !== "General" ? ` · ${source.category}` : ""}`;
+              return [label.toLowerCase(), { ...source, _displayLabel: label }];
+            })).values()].slice(0, 3).map((source, index) => (
+              <li key={`${source.source_group || source.source || "source"}-${source.category || index}`} style={{ fontSize: 12, opacity: .82, marginTop: 3 }}>
+                {source._displayLabel}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {isEscalation && payload?.message && (
         <p className="answer-text escalation-offer">{payload.message}</p>

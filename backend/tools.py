@@ -64,9 +64,8 @@ def build_knowledge_agent_tool(domain: str):
     def search_domain_knowledge(question: str) -> str:
         """Search SmartDesk's approved ChromaDB knowledge base for this specialist domain."""
         logger.info("Inside of search_domain_knowledge")
-        result = ask_knowledge_base(
-            f"Domain: {safe_domain}. Employee question: {question}"
-        )
+        normalized_domain = "it" if "IT" in safe_domain.upper() else "hr"
+        result = ask_knowledge_base(question, domain=normalized_domain)
 
         result["sources"] = result.get("sources", [])[:3]
         result["retrieved_count"] = len(result["sources"])

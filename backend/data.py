@@ -106,6 +106,25 @@ def load_json(file_path: Path) -> Any:
         ) from error
 
 
+def source_group_for_source(source_name: str) -> str:
+    """Map a dataset filename to its precise knowledge-base source group."""
+    name = re.sub(r"[^a-z0-9]+", "_", str(source_name or "").lower()).strip("_")
+    if "it" in name or "support" in name:
+        return "it_support"
+    if "onboard" in name:
+        return "onboarding"
+    if "payroll" in name or "comp" in name or "salary" in name:
+        return "payroll_compensation"
+    if "hr" in name or "policy" in name:
+        return "hr_policy"
+    return "general"
+
+
+def domain_for_source(source_name: str) -> str:
+    """Map a dataset filename to its broad specialist domain."""
+    return "it" if source_group_for_source(source_name) == "it_support" else "hr"
+
+
 def _record_document(
     *,
     source_name: str,
@@ -130,6 +149,14 @@ def _record_document(
         "record_id": _safe_text(record_id) or "unknown",
         "category": category_text,
         "record_type": record_type,
+        "domain": domain_for_source(source_name),
+        "source_group": source_group_for_source(source_name),
+        "source_label": {
+            "it_support": "IT Support Knowledge Base",
+            "hr_policy": "HR Policies",
+            "onboarding": "Onboarding Guide",
+            "payroll_compensation": "Payroll & Compensation Policy",
+        }.get(source_group_for_source(source_name), "Employee Knowledge Base"),
     }
     for key, value in (extra or {}).items():
         if value is not None:
@@ -255,12 +282,25 @@ def clear_all_records() -> int:
     return len(existing_ids)
 
 
+def rebuild_knowledge_base(batch_size: int = 100) -> int:
+    """Rebuild the KB from source JSON files, removing stale/legacy Chroma rows."""
+    removed = clear_all_records()
+    loaded = load_all_files(batch_size=batch_size)
+    logger.info(
+        "Knowledge base rebuilt: removed=%d, loaded=%d, final_count=%d",
+        removed, loaded, collection_count(),
+    )
+    return loaded
+
+
 def collection_count() -> int:
     """ Return the number of records currently stored in the knowledge collection. """
     return int(vector_db._collection.count())
 
 
 if __name__ == "__main__":
-    loaded = load_all_files()
-    print(f"Ingestion completed. Processed {loaded} records.")
+    # A clean rebuild prevents stale records with legacy/missing source metadata
+    # from continuing to appear in retrieval results.
+    loaded = rebuild_knowledge_base()
+    print(f"Knowledge base rebuilt. Loaded {loaded} source records.")
     print(f"Total records currently in ChromaDB: {collection_count()}")

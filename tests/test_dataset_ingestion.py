@@ -6,7 +6,7 @@ from backend.data import create_documents, load_json
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_RECORDS = {
-    "ITSupportDataset.json": 91,
+    "itsupport.json": 91,
     "hr-policies.json": 64,
     "onboarding.json": 25,
     "payroll_Comp.json": 20,

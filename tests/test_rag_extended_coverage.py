@@ -37,21 +37,26 @@ def test_bm25_index_builds_and_reuses_cache(monkeypatch):
     docs = ["VPN access portal", "Payroll tax policy"]
     metadata = [{"source": "it", "record_id": "1"}, {"source": "hr", "record_id": "2"}]
     calls = []
-    collection = SimpleNamespace(count=lambda: 2, get=lambda **_kw: calls.append(1) or {"documents": docs, "metadatas": metadata})
+    collection = SimpleNamespace(
+        count=lambda: 2,
+        get=lambda **kw: calls.append(tuple(kw.get("include") or ())) or {"documents": docs, "metadatas": metadata},
+    )
     monkeypatch.setattr(rag, "vector_db", SimpleNamespace(_collection=collection))
     rag.invalidate_bm25_cache()
+
     first = rag._get_bm25_index()
     second = rag._get_bm25_index()
     assert first is second
     assert len(first["documents"]) == 2
-    assert len(calls) == 1
+    assert calls.count(("documents", "metadatas")) == 1
+
 
 
 def test_ask_knowledge_base_empty_and_insufficient_context(monkeypatch):
     """ Verify the ask knowledge base empty and insufficient context behavior and its expected result. """
     assert rag.ask_knowledge_base("  ")["answer"] == "Please enter a question."
     doc = SimpleNamespace(page_content="unrelated", metadata={})
-    monkeypatch.setattr(rag, "retrieve_knowledge", lambda _q: [(doc, 0.01, 0.01, 0.0)])
+    monkeypatch.setattr(rag, "retrieve_knowledge", lambda _q, **_kwargs: [(doc, 0.01, 0.01, 0.0)])
     result = rag.ask_knowledge_base("unknown query")
     assert result["retrieval_status"] == "below_confidence_threshold"
     assert result["generation_status"] == "not_run_low_confidence"
@@ -60,7 +65,7 @@ def test_ask_knowledge_base_empty_and_insufficient_context(monkeypatch):
 def test_ask_knowledge_base_insufficient_generated_answer(monkeypatch):
     """ Verify the ask knowledge base insufficient generated answer behavior and its expected result. """
     doc = SimpleNamespace(page_content="Some evidence", metadata={"source": "hr"})
-    monkeypatch.setattr(rag, "retrieve_knowledge", lambda _q: [(doc, 0.02, 0.8, 0.1)])
+    monkeypatch.setattr(rag, "retrieve_knowledge", lambda _q, **_kwargs: [(doc, 0.02, 0.8, 0.1)])
     class Chain:
         """ Implement the Chain operation used by this module. """
         def invoke(self, _payload):

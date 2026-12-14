@@ -25,7 +25,7 @@ def test_jira_status_tool_owner_and_error_branches(monkeypatch):
 
 def test_knowledge_tool_limits_sources_and_names_domain(monkeypatch):
     """ Verify the knowledge tool limits sources and names domain behavior and its expected result. """
-    monkeypatch.setattr(tools, "ask_knowledge_base", lambda _q: {"answer": "ok", "sources": [{"i": i} for i in range(5)], "extra": True})
+    monkeypatch.setattr(tools, "ask_knowledge_base", lambda _q, **_kwargs: {"answer": "ok", "sources": [{"i": i} for i in range(5)], "extra": True})
     tool = tools.build_knowledge_agent_tool("IT support")
     payload = json.loads(tool.invoke({"question": "vpn"}))
     assert tool.name == "search_it_knowledge"

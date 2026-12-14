@@ -123,6 +123,7 @@ RRF_CONSTANT = max(1, int(os.getenv("RAG_RRF_CONSTANT", "60")))
 _BM25_LOCK = RLock()
 _BM25_CACHE: dict[str, Any] = {
     "count": -1,
+    "metadata_signature": None,
     "documents": [],
     "doc_lengths": [],
     "average_length": 1.0,
@@ -139,11 +140,25 @@ def invalidate_bm25_cache() -> None:
 
 
 def _get_bm25_index() -> dict[str, Any]:
-    """Return cached BM25 corpus and term frequencies, rebuilding only when collection count changes."""
+    """Return cached BM25 corpus; detect metadata-only upserts as well as count changes."""
     current_count = int(vector_db._collection.count())
     logger.info("Inside of _get_bm25_index")
+    # Stable IDs can be upserted with changed metadata while count stays constant.
+    # Read the compact metadata list to detect that case and rebuild the lexical view.
+    metadata_payload = vector_db._collection.get(include=["metadatas"])
+    metadata_rows = metadata_payload.get("metadatas") or []
+    metadata_signature = tuple(
+        (str((item or {}).get("source", "")), str((item or {}).get("record_id", "")),
+         str((item or {}).get("domain", "")), str((item or {}).get("source_group", "")),
+         str((item or {}).get("category", "")))
+        for item in metadata_rows
+    )
     with _BM25_LOCK:
-        if _BM25_CACHE["count"] == current_count and _BM25_CACHE["documents"]:
+        if (
+            _BM25_CACHE["count"] == current_count
+            and _BM25_CACHE.get("metadata_signature") == metadata_signature
+            and _BM25_CACHE["documents"]
+        ):
             return _BM25_CACHE
 
         payload = vector_db._collection.get(include=["documents", "metadatas"])
@@ -172,6 +187,7 @@ def _get_bm25_index() -> dict[str, Any]:
         _BM25_CACHE.update(
             {
                 "count": current_count,
+                "metadata_signature": metadata_signature,
                 "documents": documents,
                 "doc_lengths": doc_lengths,
                 "average_length": average_length,
@@ -230,6 +246,9 @@ def _source_record(doc: Any, score: float | None = None, **scores: float) -> dic
         "record_id": metadata.get("record_id", ""),
         "category": metadata.get("category", "General"),
         "record_type": metadata.get("record_type", "unknown"),
+        "domain": metadata.get("domain", "unknown"),
+        "source_group": metadata.get("source_group", "unknown"),
+        "display_source": metadata.get("source_label") or _display_source(metadata.get("source", "unknown")),
         "excerpt": doc.page_content[:1200],
     }
     if score is not None:
@@ -238,13 +257,107 @@ def _source_record(doc: Any, score: float | None = None, **scores: float) -> dic
     return result
 
 
+def _display_source(source: str) -> str:
+    """Return a readable, non-sensitive source label for employee citations."""
+    name = str(source or "").lower().replace("_", " ").replace("-", " ")
+    if "it" in name or "support" in name:
+        return "IT Support Knowledge Base"
+    if "onboard" in name:
+        return "Onboarding Guide"
+    if "payroll" in name or "comp" in name:
+        return "Payroll & Compensation Policy"
+    if "hr" in name or "policy" in name:
+        return "HR Policies"
+    return "Employee Knowledge Base"
+
+
+_SOURCE_GROUP_ALIASES: dict[str, tuple[str, ...]] = {
+    "payroll_compensation": (
+        "payroll", "salary", "salaries", "payday", "pay day", "compensation",
+        "stock option", "stock-option", "esop", "equity grant", "grant letter",
+        "vesting", "tax declaration", "tax withholding", "payslip", "pay slip",
+        "bonus", "incentive", "provident fund", "gratuity",
+    ),
+    "onboarding": (
+        "onboarding", "on-boarding", "first day", "day one", "buddy programme",
+        "buddy program", "probation", "new joiner", "new hire", "joining formalities",
+        "laptop allocation", "benefits enrollment", "benefits enrolment",
+    ),
+    "it_support": (
+        "vpn", "password reset", "wifi", "wi-fi", "printer", "laptop issue",
+        "desktop", "network drive", "software installation", "mfa", "multi factor",
+        "email configuration", "monitor", "keyboard", "mouse", "it support",
+    ),
+    "hr_policy": (
+        "leave policy", "casual leave", "sick leave", "earned leave", "work from home",
+        "wfh", "reimbursement", "code of conduct", "anti-harassment", "harassment",
+        "performance review", "parental leave", "maternity leave", "paternity leave",
+    ),
+}
+
+
+def infer_source_group(question: str, domain: str | None = None) -> str | None:
+    """Infer a narrow source group only when the query contains clear topic evidence.
+
+    This is a routing hint, not a substitute for retrieval scoring. Queries without
+    a clear signal retain broad domain-scoped retrieval.
+    """
+    normalized = re.sub(r"[^a-z0-9]+", " ", (question or "").lower()).strip()
+    matches: list[tuple[int, str]] = []
+    for group, aliases in _SOURCE_GROUP_ALIASES.items():
+        for alias in aliases:
+            alias_norm = re.sub(r"[^a-z0-9]+", " ", alias.lower()).strip()
+            if alias_norm and re.search(r"(?<![a-z0-9])" + re.escape(alias_norm) + r"(?![a-z0-9])", normalized):
+                matches.append((len(alias_norm.split()), group))
+    if not matches:
+        return None
+    # Prefer the most specific matching phrase; ties preserve the first taxonomy match.
+    selected = max(matches, key=lambda item: item[0])[1]
+    if domain in {"hr", "it"} and ((domain == "it") != (selected == "it_support")):
+        return None
+    return selected
+
+
+def _rerank_candidates(question: str, candidates: list[tuple[Any, float, float, float]]) -> list[tuple[Any, float, float, float]]:
+    """Second-stage reranking; optionally use a configured sentence-transformers cross-encoder.
+
+    The dependency-free fallback combines query-term coverage with the existing RRF
+    score, preserving hybrid retrieval while improving exact topical ordering.
+    """
+    if len(candidates) < 2:
+        return candidates
+    model_name = os.getenv("RAG_CROSS_ENCODER_MODEL", "").strip()
+    if model_name:
+        try:
+            from sentence_transformers import CrossEncoder
+            global _CROSS_ENCODER
+            if _CROSS_ENCODER is None or getattr(_CROSS_ENCODER, "model_name", None) != model_name:
+                _CROSS_ENCODER = CrossEncoder(model_name)
+            pairs = [(question, doc.page_content) for doc, *_ in candidates]
+            scores = _CROSS_ENCODER.predict(pairs)
+            return [item for _, item in sorted(zip(scores, candidates), key=lambda pair: float(pair[0]), reverse=True)]
+        except Exception:
+            logger.exception("Configured cross-encoder unavailable; using deterministic reranker.")
+    query_terms = set(_tokens(question))
+    def score(item: tuple[Any, float, float, float]) -> float:
+        doc, rrf, dense, bm25 = item
+        terms = set(_tokens(doc.page_content))
+        coverage = len(query_terms & terms) / max(1, len(query_terms))
+        return float(rrf) + 0.02 * coverage + 0.0001 * float(dense) + 0.000001 * float(bm25)
+    return sorted(candidates, key=score, reverse=True)
+
+
+_CROSS_ENCODER = None
+
+
 @traceable(
     name="ChromaDB Hybrid Retrieval",
     run_type="retriever",
     tags=["smartdesk", "rag", "chromadb", "hybrid-search"],
 )
 def retrieve_knowledge(
-    question: str, k: int | None = None
+    question: str, k: int | None = None, domain: str | None = None,
+    source_group: str | None = None,
 ) -> list[tuple[Any, float, float, float]]:
     """Retrieve chunks using dense + BM25 search, fused with RRF.
 
@@ -266,11 +379,21 @@ def retrieve_knowledge(
             logger.info("SmartDesk request retrieval budget exhausted; skipping additional RAG retrieval.")
             return []
     candidate_k = min(count, max(top_k * 4, 20))
+    normalized_domain = str(domain or "").strip().lower()
+    normalized_source_group = str(source_group or infer_source_group(question, normalized_domain) or "").strip().lower()
+    filters: list[dict[str, Any]] = []
+    if normalized_domain in {"hr", "it"}:
+        filters.append({"domain": normalized_domain})
+    if normalized_source_group in {"it_support", "hr_policy", "onboarding", "payroll_compensation"}:
+        # A narrow source-group filter prevents a strong but unrelated HR result
+        # (for example, a generic HR policy) from displacing a payroll answer.
+        filters.append({"source_group": normalized_source_group})
+    where_filter = ({"$and": filters} if len(filters) > 1 else filters[0]) if filters else None
 
     dense_results: list[tuple[Document, float]] = []
     try:
         dense_results = retry_call(
-            lambda: vector_db.similarity_search_with_relevance_scores(question, k=candidate_k),
+            lambda: vector_db.similarity_search_with_relevance_scores(question, k=candidate_k, filter=where_filter) if where_filter else vector_db.similarity_search_with_relevance_scores(question, k=candidate_k),
             name="Chroma dense retrieval",
             attempts=3,
         )
@@ -278,7 +401,7 @@ def retrieve_knowledge(
         logger.exception("Dense relevance-score search failed; trying Chroma similarity search.")
         try:
             dense_docs = retry_call(
-                lambda: vector_db.similarity_search(question, k=candidate_k),
+                lambda: vector_db.similarity_search(question, k=candidate_k, filter=where_filter) if where_filter else vector_db.similarity_search(question, k=candidate_k),
                 name="Chroma similarity retrieval",
                 attempts=3,
             )
@@ -288,7 +411,26 @@ def retrieve_knowledge(
 
     bm25_index = _get_bm25_index()
     corpus = bm25_index["documents"]
-    lexical_results = _bm25_rank(question, bm25_index, candidate_k)
+    if where_filter:
+        allowed_indices = [
+            i for i, doc in enumerate(corpus)
+            if (normalized_domain not in {"hr", "it"} or str((doc.metadata or {}).get("domain", "")).lower() == normalized_domain)
+            and (normalized_source_group not in {"it_support", "hr_policy", "onboarding", "payroll_compensation"}
+                 or str((doc.metadata or {}).get("source_group", "")).lower() == normalized_source_group)
+        ]
+        scoped_index = {
+            "documents": [corpus[i] for i in allowed_indices],
+            "doc_lengths": [bm25_index["doc_lengths"][i] for i in allowed_indices],
+            "average_length": (sum(bm25_index["doc_lengths"][i] for i in allowed_indices) / max(1, len(allowed_indices))),
+            "document_frequency": Counter(),
+            "term_frequencies": [bm25_index["term_frequencies"][i] for i in allowed_indices],
+        }
+        for freqs in scoped_index["term_frequencies"]:
+            scoped_index["document_frequency"].update(freqs.keys())
+        scoped_hits = _bm25_rank(question, scoped_index, candidate_k)
+        lexical_results = [(allowed_indices[i], score) for i, score in scoped_hits]
+    else:
+        lexical_results = _bm25_rank(question, bm25_index, candidate_k)
 
     # Stable identity for deduplication across dense and lexical result sets.
     def doc_key(doc: Document) -> tuple[str, str, str]:
@@ -319,16 +461,17 @@ def retrieve_knowledge(
         item["bm25_score"] = bm25_score
 
     ranked = sorted(fused.values(), key=lambda item: item["rrf"], reverse=True)
-    return [
+    candidates = [
         (item["doc"], item["rrf"], item["dense_score"], item["bm25_score"])
-        for item in ranked[:top_k]
+        for item in ranked[:candidate_k]
     ]
+    return _rerank_candidates(question, candidates)[:top_k]
 
 
 @traceable(
     name="Grounded RAG Answer", run_type="chain", tags=["smartdesk", "rag", "grounded-generation"]
 )
-def ask_knowledge_base(question: str) -> dict:
+def ask_knowledge_base(question: str, domain: str | None = None) -> dict:
     """ Generate an answer grounded in the retrieved knowledge-base context. """
     logger.info("Inside of ask_knowledge_base")
     question = (question or "").strip()
@@ -340,7 +483,7 @@ def ask_knowledge_base(question: str) -> dict:
             "retrieved_count": 0,
         }
 
-    matches = retrieve_knowledge(question)
+    matches = retrieve_knowledge(question, domain=domain)
     if not matches:
         return {
             "answer": "I don't have enough information.",
@@ -365,7 +508,9 @@ def ask_knowledge_base(question: str) -> dict:
             "sources": [],
             "retrieved_count": len(matches),
             "retrieval_status": "below_confidence_threshold",
-            "retrieval_strategy": "hybrid_bm25_dense_rrf",
+            "retrieval_strategy": "hybrid_bm25_dense_rrf_reranked",
+            "domain_filter": domain,
+            "source_group_filter": infer_source_group(question, domain),
             "confidence": {
                 "best_dense_relevance": round(float(best_dense), 6),
                 "best_bm25_score": round(float(best_bm25), 6),
@@ -400,7 +545,9 @@ def ask_knowledge_base(question: str) -> dict:
             "sources": sources,
             "retrieved_count": len(matches),
             "retrieval_status": "generation_failed",
-            "retrieval_strategy": "hybrid_bm25_dense_rrf",
+            "retrieval_strategy": "hybrid_bm25_dense_rrf_reranked",
+            "domain_filter": domain,
+            "source_group_filter": infer_source_group(question, domain),
             "generation_status": "failed_after_retry",
             "answer_generated_by": None,
         }
@@ -419,7 +566,9 @@ def ask_knowledge_base(question: str) -> dict:
         "sources": sources,
         "retrieved_count": len(matches),
         "retrieval_status": "grounded_answer" if sufficient else "insufficient_evidence",
-        "retrieval_strategy": "hybrid_bm25_dense_rrf",
+        "retrieval_strategy": "hybrid_bm25_dense_rrf_reranked",
+        "domain_filter": domain,
+        "source_group_filter": infer_source_group(question, domain),
         "confidence": {
             "best_dense_relevance": round(float(best_dense), 6),
             "best_bm25_score": round(float(best_bm25), 6),
@@ -431,13 +580,15 @@ def ask_knowledge_base(question: str) -> dict:
     }
 
 
-def debug_retrieval(question: str, k: int | None = None) -> dict:
+def debug_retrieval(question: str, k: int | None = None, domain: str | None = None) -> dict:
     """Return hybrid retrieval matches without invoking the answer-generation LLM."""
-    matches = retrieve_knowledge(question, k=k)
+    matches = retrieve_knowledge(question, k=k, domain=domain)
     return {
         "collection_count": int(vector_db._collection.count()),
         "query": question,
-        "retrieval_strategy": "hybrid_bm25_dense_rrf",
+        "retrieval_strategy": "hybrid_bm25_dense_rrf_reranked",
+        "domain_filter": domain,
+        "source_group_filter": infer_source_group(question, domain),
         "retrieved_count": len(matches),
         "matches": [
             _source_record(doc, rrf, dense_score=dense, bm25_score=bm25)
